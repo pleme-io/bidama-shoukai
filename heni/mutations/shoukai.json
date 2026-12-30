@@ -1,0 +1,74 @@
+[
+  {
+    "name": "a failing source answers empty",
+    "file": "shoukai.b",
+    "find": "    raise(:source, \"the source did not answer\")\n  end\n  if q[:verb] == :get",
+    "replace": "    []\n  end\n  if q[:verb] == :get"
+  },
+  {
+    "name": "a wrong token is let in",
+    "file": "shoukai.b",
+    "find": "    if sent == want\n",
+    "replace": "    if sent != \"\"\n"
+  },
+  {
+    "name": "a short token is accepted",
+    "file": "shoukai.b",
+    "find": "if size(chars(token or \"\")) < 20",
+    "replace": "if size(chars(token or \"\")) < 1"
+  },
+  {
+    "name": "an unnamed surface is ignored",
+    "file": "shoukai.b",
+    "find": "        raise(:unknown_surface, \"there is no surface #{to_s(s)}\")\n",
+    "replace": "        return []\n"
+  },
+  {
+    "name": "a missing row is a 200",
+    "file": "shoukai.b",
+    "find": "eigyou::kyuuji::json(404, {refused: \"there is no such row\"})",
+    "replace": "eigyou::kyuuji::json(200, nil)"
+  },
+  {
+    "name": "a strange argument is dropped over REST",
+    "file": "shoukai.b",
+    "find": "    strays_of(req, q),\n",
+    "replace": "    {},\n"
+  },
+  {
+    "name": "what a source said reaches the caller",
+    "file": "shoukai.b",
+    "find": "    raise(:source, \"the source did not answer\")",
+    "replace": "    raise(:source, e.message)"
+  },
+  {
+    "name": "a subscription forgets what is tied to it",
+    "file": "shoukai.b",
+    "find": "  spread(model, [entity])\n",
+    "replace": "  [entity]\n"
+  },
+  {
+    "name": "a turn with trouble moves the position on",
+    "file": "shoukai.b",
+    "find": "event_text(seen or \"\", \"trouble\"",
+    "replace": "event_text(heard[:position], \"trouble\""
+  },
+  {
+    "name": "an MCP tool takes any argument",
+    "file": "shoukai.b",
+    "find": "          type: \"object\",\n          additionalProperties: false,\n          required: if",
+    "replace": "          type: \"object\",\n          additionalProperties: true,\n          required: if"
+  },
+  {
+    "name": "an id is optional in the document",
+    "file": "shoukai.b",
+    "find": "required: a == \"id\", schema:",
+    "replace": "required: false, schema:"
+  },
+  {
+    "name": "money is a number",
+    "file": "shoukai.b",
+    "find": "    {type: \"string\", format: \"decimal\"}",
+    "replace": "    {type: \"number\"}"
+  }
+]

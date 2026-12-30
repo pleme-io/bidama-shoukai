@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "bluefile_b3": "b3:7b6b0b46c4d764e9093fa5b9cc070c7410abb388391e0a340ade3aff07d2e288",
+  "manifest": {
+    "schema": 1,
+    "name": "bidama-shoukai",
+    "version": "0.1.0",
+    "needs": {},
+    "when": "anytime",
+    "sources": {
+      "bidama-eigyou": {
+        "url": "github:pleme-io/bidama-eigyou",
+        "dir": "bidamas"
+      }
+    },
+    "packages": [
+      "bidamas"
+    ],
+    "runs": {},
+    "tools": [],
+    "checks": {
+      "heni-mutations": {
+        "file": "gen/heni-gate.b",
+        "inputs": [
+          "bidamas",
+          "heni"
+        ],
+        "stage": "ci"
+      }
+    },
+    "apps": {},
+    "catalog": "bidamas/CATALOG.md",
+    "coverage": "gen/test-beside.b"
+  },
+  "sources": {
+    "bidama-eigyou": {
+      "url": "github:pleme-io/bidama-eigyou",
+      "rev": "ff2cfc1bb8d75cfad026bad100844c9caa2b21ed",
+      "narHash": "sha256-xuOQSyh2BEGR6d2sa5mhV88havrdt/MUvoaZmMzYvQY=",
+      "storePath": "/nix/store/rninr0mrq1jq774acik6iwx19dprs0a6-source"
+    }
+  }
+}

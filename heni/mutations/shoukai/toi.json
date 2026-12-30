@@ -1,0 +1,32 @@
+[
+  {
+    "name": "a list has no upper bound",
+    "file": "toi.b",
+    "find": "n < 1 or n > most",
+    "replace": "n < 1"
+  },
+  {
+    "name": "a list has no lower bound",
+    "file": "toi.b",
+    "find": "n.nil? or n < 1 or",
+    "replace": "n.nil? or"
+  },
+  {
+    "name": "a strange argument is dropped",
+    "file": "toi.b",
+    "find": "if not is_empty(strange)",
+    "replace": "if false"
+  },
+  {
+    "name": "a get without an id is asked",
+    "file": "toi.b",
+    "find": "if kept[\"id\"].nil?",
+    "replace": "if false"
+  },
+  {
+    "name": "the default limit is the most",
+    "file": "toi.b",
+    "find": "given.nil?\n    50",
+    "replace": "given.nil?\n    500"
+  }
+]

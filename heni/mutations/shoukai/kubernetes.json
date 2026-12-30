@@ -1,0 +1,68 @@
+[
+  {
+    "name": "only the first page is read",
+    "file": "kubernetes.b",
+    "find": "  if following == \"\"\n",
+    "replace": "  if true\n"
+  },
+  {
+    "name": "a strange id is asked for",
+    "file": "kubernetes.b",
+    "find": "      not is_empty(strange)\n",
+    "replace": "      false\n"
+  },
+  {
+    "name": "another namespace is answered",
+    "file": "kubernetes.b",
+    "find": "if not shape[:namespace].nil? and shape[:namespace] != place[0]",
+    "replace": "if false"
+  },
+  {
+    "name": "a list leaves its namespace",
+    "file": "kubernetes.b",
+    "find": "  if shape[:namespace].nil?\n    \"#{shape[:api]}/#{shape[:plural]}\"",
+    "replace": "  if true\n    \"#{shape[:api]}/#{shape[:plural]}\""
+  },
+  {
+    "name": "a filter keeps everything",
+    "file": "kubernetes.b",
+    "find": "to_s(get(row, a)) != e[1]",
+    "replace": "false"
+  },
+  {
+    "name": "before includes itself",
+    "file": "kubernetes.b",
+    "find": "not text_before?(row[\"id\"], e[1])",
+    "replace": "text_before?(e[1], row[\"id\"])"
+  },
+  {
+    "name": "the oldest comes first",
+    "file": "kubernetes.b",
+    "find": "ids = reverse(\n        sort(map((r) -> r[\"id\"], filter((r) -> kept?(r, known), rows)))\n      )",
+    "replace": "ids = sort(\n        map((r) -> r[\"id\"], filter((r) -> kept?(r, known), rows))\n      )"
+  },
+  {
+    "name": "the limit is dropped",
+    "file": "kubernetes.b",
+    "find": "take(known[\"limit\"], ids)",
+    "replace": "ids"
+  },
+  {
+    "name": "a column with no path is left empty",
+    "file": "kubernetes.b",
+    "find": "          raise(:unmapped, \"column #{name} has no path\")\n",
+    "replace": "          path = [\"none\"]\n"
+  },
+  {
+    "name": "an entity with no shape answers nothing",
+    "file": "kubernetes.b",
+    "find": "    if shape.nil?\n      raise(:unmapped,",
+    "replace": "    if false\n      raise(:unmapped,"
+  },
+  {
+    "name": "a cluster that is away answers nothing",
+    "file": "kubernetes.b",
+    "find": "      raise(:unreachable, \"the cluster did not answer\")",
+    "replace": "      nil"
+  }
+]

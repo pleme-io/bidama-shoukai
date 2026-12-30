@@ -1,0 +1,44 @@
+[
+  {
+    "name": "a value is written into the SQL",
+    "file": "postgres.b",
+    "find": "\"#{quoted(a)} = $#{i + 1}\"",
+    "replace": "\"#{quoted(a)} = '#{get(known, a)}'\""
+  },
+  {
+    "name": "money loses its digits",
+    "file": "postgres.b",
+    "find": "\"#{quoted(c[0])}::text AS #{quoted(c[0])}\"",
+    "replace": "quoted(c[0])"
+  },
+  {
+    "name": "the oldest comes first",
+    "file": "postgres.b",
+    "find": "ORDER BY #{key} DESC",
+    "replace": "ORDER BY #{key} ASC"
+  },
+  {
+    "name": "the limit is dropped",
+    "file": "postgres.b",
+    "find": " DESC LIMIT #{known[\"limit\"]}",
+    "replace": " DESC"
+  },
+  {
+    "name": "every filter is the first value",
+    "file": "postgres.b",
+    "find": "params: map((a) -> get(known, a), named)",
+    "replace": "params: map((_a) -> get(known, named[0]), named)"
+  },
+  {
+    "name": "the parameters are lost on the way",
+    "file": "postgres.b",
+    "find": "read(s[:sql], s[:params])",
+    "replace": "read(s[:sql], [])"
+  },
+  {
+    "name": "an empty filter is a WHERE",
+    "file": "postgres.b",
+    "find": "where = if is_empty(tests)",
+    "replace": "where = if false"
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "bluefile_b3": "b3:f5434de5ba0746db919e07f4e124ce14bc44fcb371cc9dfeb454f9d82c009c67",
+  "manifest": {
+    "schema": 1,
+    "name": "shoukai",
+    "version": "0.1.0",
+    "needs": {
+      "eigyou": "^0.1.0",
+      "jisho": "^0.1.0",
+      "junjo": "^0.1.0",
+      "kyohi": "^0.1.0",
+      "moji": "^0.1.0",
+      "retsu": "^0.1.0",
+      "shisutemu": "^0.1.0",
+      "toriyose": "^0.1.0"
+    },
+    "when": "anytime",
+    "sources": {},
+    "packages": [],
+    "runs": {},
+    "tools": [],
+    "checks": {},
+    "apps": {},
+    "catalog": null
+  },
+  "sources": {}
+}
