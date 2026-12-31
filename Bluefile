@@ -7,17 +7,8 @@ coverage("gen/test-beside.b")
 
 check("heni-mutations", "gen/heni-gate.b", %w[bidamas heni], {stage: :ci})
 
+allow(%i[clock environment filesystem network process])
+
 tool("kubectl")
 
 app("pangea-operator-api", "apps/pangea-operator-api.b")
-
-image(
-  "pangea-operator-api",
-  {
-    program: "apps/pangea-operator-api.b",
-    repository: "ghcr.io/pleme-io/pangea-operator-api",
-    ports: [8480],
-    tools: ["kubectl"],
-    reason: "a cluster signs its API with an authority of its own, and only kubectl can be told to trust it"
-  }
-)

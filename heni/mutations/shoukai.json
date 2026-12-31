@@ -8,14 +8,14 @@
   {
     "name": "a wrong token is let in",
     "file": "shoukai.b",
-    "find": "    if sent != want and known.nil?",
-    "replace": "    if false"
+    "find": "    elsif caller.nil?",
+    "replace": "    elsif false"
   },
   {
     "name": "a short token is accepted",
     "file": "shoukai.b",
-    "find": "if size(chars(token or \"\")) < 20",
-    "replace": "if size(chars(token or \"\")) < 1"
+    "find": "  if size(chars(text)) < 20",
+    "replace": "  if size(chars(text)) < 1"
   },
   {
     "name": "an unnamed surface is ignored",
@@ -74,8 +74,8 @@
   {
     "name": "the token that asks may act as someone",
     "file": "shoukai.b",
-    "find": "handler(merge(req, {caller: caller[:name], person:}))",
-    "replace": "handler(merge({caller: caller[:name], person:}, req))"
+    "find": "handler(merge(req, {caller: caller[1][:name], person:}))",
+    "replace": "handler(merge({caller: caller[1][:name], person:}, req))"
   },
   {
     "name": "MCP shows every action to everyone",
@@ -100,5 +100,17 @@
     "file": "shoukai.b",
     "find": "      if person == :stranger",
     "replace": "      if false"
+  },
+  {
+    "name": "a query asks without end",
+    "file": "shoukai.b",
+    "find": "    if size(asks) > most_asked",
+    "replace": "    if false"
+  },
+  {
+    "name": "a question in a fragment is not counted",
+    "file": "shoukai.b",
+    "find": "        toriyose::outou::fragment_defs(value(doc))",
+    "replace": "        []"
   }
 ]

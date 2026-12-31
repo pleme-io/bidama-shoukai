@@ -821,39 +821,56 @@ def mcp(model, source, power?, caller?, person?)
 end
 
 @doc """
-guarded: a handler that answers only a caller who sends `Authorization: Bearer` with the token, or with the token of one of `callers`, whose name then goes with the request as `:caller`. The first token has no name, so it can ask and never act. A caller with `speaks_for` names the person in `X-On-Behalf-Of`, who goes with the request as `:person`; one it may not name is refused, and so is a name from anybody else. Anyone else is told that a token is needed and nothing more.
+guarded: `token` and `callers` are values, or functions asked at every request, so a changed token counts at once and an old one no more. A handler that answers only a caller who sends `Authorization: Bearer` with the token, or with the token of one of `callers`, whose name then goes with the request as `:caller`. The first token has no name, so it can ask and never act. A caller with `speaks_for` names the person in `X-On-Behalf-Of`, who goes with the request as `:person`; one it may not name is refused, and so is a name from anybody else. Anyone else is told that a token is needed and nothing more.
 """
 def guarded(token, handler, callers?)
-  if size(chars(token or "")) < 20
-    raise(:bad_credential, "the api's token is at least 20 characters")
-  end
-  want = blake3_hex("Bearer #{token}")
-  named = map((c) -> [blake3_hex("Bearer #{c[:token]}"), c], callers or [])
-  if member?(want, map(first, named))
-    raise(:bad_credential, "a caller has the token that only asks")
-  end
+  held(token, callers)
   fn(req)
+    known = held(token, callers) rescue nil
     sent = blake3_hex(eigyou::kyuuji::header(req, "Authorization") or "")
-    known = find_first((n) -> n[0] == sent, named)
-    if sent != want and known.nil?
+    caller = if not known.nil?
+      find_first((n) -> n[0] == sent, known)
+    end
+    if known.nil?
+      eigyou::kyuuji::json(503, {refused: "who may ask cannot be read now"})
+    elsif caller.nil?
       eigyou::kyuuji::json(401, {refused: "a token is needed"})
     else
-      caller = if known.nil?
-        {}
-      else
-        known[1]
-      end
-      person = asks_for(caller, eigyou::kyuuji::header(req, spoken_for))
+      person = asks_for(caller[1], eigyou::kyuuji::header(req, spoken_for))
       if person == :stranger
         eigyou::kyuuji::json(
           403,
           {refused: "this caller may not ask for that person"}
         )
       else
-        handler(merge(req, {caller: caller[:name], person:}))
+        handler(merge(req, {caller: caller[1][:name], person:}))
       end
     end
   end
+end
+
+def told_now(x)
+  if procedure?(x)
+    x()
+  else
+    x
+  end
+end
+
+def held(token, callers)
+  text = told_now(token) or ""
+  if size(chars(text)) < 20
+    raise(:bad_credential, "the api's token is at least 20 characters")
+  end
+  want = blake3_hex("Bearer #{text}")
+  named = map(
+    (c) -> [blake3_hex("Bearer #{c[:token]}"), c],
+    told_now(callers) or []
+  )
+  if member?(want, map(first, named))
+    raise(:bad_credential, "a caller has the token that only asks")
+  end
+  cons([want, {}], named)
 end
 
 def asks_for(caller, said)
@@ -866,6 +883,75 @@ def asks_for(caller, said)
   else
     person_named(said, caller[:speaks_for] or []) or :stranger
   end
+end
+
+@doc """
+most_asked: the most questions one GraphQL request may hold, wherever they stand in it.
+
+    most_asked #=> 10
+"""
+def most_asked()
+  10
+end
+
+def asks_in(names, node)
+  below = flat_map(node[:selections] or [], (n) -> asks_in(names, n))
+  if node[:kind] == :field and member?(node[:name], names)
+    cons(node[:name], below)
+  else
+    below
+  end
+end
+
+@doc """
+asks_of: the questions a GraphQL text asks, one for each place that names one; none for a text that cannot be read.
+
+    asks_of({entities: {run: {key: :id, fields: {id: {type: :text}}}}}, "{ a: runs { id } b: runs { id } }") #=> ["runs", "runs"]
+"""
+def asks_of(model, text)
+  names = flat_map(
+    map_entries(model[:entities]),
+    fn(e)
+      one = camel_case(to_s(first(e)))
+      [one, "#{one}s"]
+    end
+  )
+  doc = toriyose::outou::parse(text)
+  if ok?(doc)
+    flat_map(
+      append(
+        toriyose::outou::operations(value(doc)),
+        toriyose::outou::fragment_defs(value(doc))
+      ),
+      (n) -> asks_in(names, n)
+    )
+  else
+    []
+  end
+end
+
+def graphql_routes(model, sc)
+  h = fn(req)
+    params = toriyose::outou::http_params(req)
+    asks = if ok?(params)
+      asks_of(model, value(params).query)
+    else
+      []
+    end
+    if size(asks) > most_asked
+      eigyou::kyuuji::json(
+        400,
+        {
+          errors: [
+            {message: "one request asks at most #{most_asked} questions"}
+          ]
+        }
+      )
+    else
+      toriyose::outou::http_answer(sc, req)
+    end
+  end
+  map((m) -> eigyou::kyuuji::route(m, "/graphql", h), %w[GET POST])
 end
 
 def surface_routes(model, source, listen, power)
@@ -884,10 +970,7 @@ def surface_routes(model, source, listen, power)
       ]
     end,
     graphql: fn()
-      asked = toriyose::outou::http_routes(
-        "/graphql",
-        graphql(model, source, power)
-      )
+      asked = graphql_routes(model, graphql(model, source, power))
       if listen.nil?
         asked
       else
@@ -910,9 +993,9 @@ def surface_routes(model, source, listen, power)
 end
 
 @doc """
-desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there. The actions of `power` are on every one of them, each for the callers it names; without a `power` nothing can be changed.
+desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there. The actions of `power` are on every one of them, each for the callers it names; without a `power` nothing can be changed. `callers` stands in for those of `power`, as a function when they may change while it runs.
 """
-def desk(model, source, token, surfaces, listen?, power?)
+def desk(model, source, token, surfaces, listen?, power?, callers?)
   known = surface_routes(model, source, listen, power)
   routes = flat_map(
     filter((s) -> not member?(s, %i[data cli]), surfaces),
@@ -925,12 +1008,14 @@ def desk(model, source, token, surfaces, listen?, power?)
     end
   )
   app = eigyou::kyuuji::router(routes)
-  callers = if power.nil?
+  named = if not callers.nil?
+    callers
+  elsif power.nil?
     []
   else
     power[:callers]
   end
-  guarded(token, (req) -> eigyou::kyuuji::dispatch(app, req), callers)
+  guarded(token, (req) -> eigyou::kyuuji::dispatch(app, req), named)
 end
 
 @doc """
@@ -1500,4 +1585,43 @@ test "a caller speaks only for the people it may name, on every surface"
   assert sent(agent[:token], "eve@y.io", path, said)[:status] == 403
   assert sent(ana[:token], "eve@x.io", path, said)[:status] == 403
   assert sent(token, "eve@x.io", path, said)[:status] == 403
+end
+
+test "a token counts from the request after it changed, and an old one no more"
+  old = "old-0123456789abcdef0123456789"
+  new = "new-0123456789abcdef0123456789"
+  file = path_join(temp_dir("token"), "token")
+  write_file(file, old)
+  h = guarded(
+    () -> read_file(file),
+    (_req) -> eigyou::kyuuji::text(200, "in"),
+    []
+  )
+  status = (t) -> sent_by(h, t, "GET", "/", "")[:status]
+  assert [status(old), status(new)] == [200, 401]
+  write_file(file, new)
+  assert [status(old), status(new)] == [401, 200]
+  write_file(file, "")
+  assert [status(old), status(new), status("")] == [503, 503, 503]
+  assert not contains?(sent_by(h, new, "GET", "/", "")[:body], "token")
+  one = desk(shop, shelf, token, [:rest], nil, nil, () -> [ana])
+  assert sent_by(one, ana[:token], "GET", "/api/v1/runs", "")[:status] == 200
+  assert sent_by(one, bo[:token], "GET", "/api/v1/runs", "")[:status] == 401
+end
+
+test "one request asks only so many questions, wherever they stand in it"
+  auth = "Bearer #{token}"
+  runs = (n) -> join(map((i) -> "a#{i}: runs { id }", range(0, n)), " ")
+  status = fn(text)
+    call("POST", "/graphql", "", json_stringify({query: text}), auth)[:status]
+  end
+  assert status("{ #{runs(most_asked)} }") == 200
+  assert status("{ #{runs(most_asked + 1)} }") == 400
+  assert status("{ ...F } fragment F on Query { #{runs(most_asked + 1)} }") ==
+    400
+  assert status("{ ... on Query { #{runs(most_asked + 1)} } }") == 400
+  assert asks_of(shop, "{ runs { orders { run { id } } } }") ==
+    %w[runs orders run]
+  assert asks_of(shop, "{") == []
+  assert call("POST", "/graphql", "", "[", auth)[:status] == 400
 end

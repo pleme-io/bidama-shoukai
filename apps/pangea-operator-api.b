@@ -13,7 +13,7 @@ use("jisho", [:merge])
 use("kyohi", [:raised])
 use("retsu", %i[first is_empty])
 use("settei")
-use("shoukai", %i[answer asked_line desk power])
+use("shoukai", %i[answer asked_line desk power told_now])
 use("shoukai/kubernetes", %i[at doer kubectl kubectl_patch])
 
 @doc """
@@ -28,6 +28,7 @@ def settings()
     token_file: "",
     callers_file: "",
     kubeconfig: "",
+    cluster_wait_s: 15,
     namespace: "",
     declared_labels: "engenho.pleme.io/declared-by,kustomize.toolkit.fluxcd.io/name,helm.toolkit.fluxcd.io/name",
     may: {approve: "", retry: "", pause: "", resume: ""}
@@ -61,7 +62,6 @@ def model()
           pending_plan: {type: :text, null: true},
           approved_plan: {type: :text, null: true},
           failures: {type: :int, null: true},
-          last_error: {type: :text, null: true},
           planned_at: {type: :timestamp, null: true},
           applied_at: {type: :timestamp, null: true}
         },
@@ -91,7 +91,6 @@ def shapes(namespace)
         "pending_plan" => %w[status pendingPlanHash],
         "approved_plan" => %w[status approvedPlanHash],
         "failures" => %w[status failureCount],
-        "last_error" => %w[status lastError],
         "planned_at" => %w[status lastPlannedAt],
         "applied_at" => %w[status lastAppliedAt]
       }
@@ -262,7 +261,8 @@ def door(set, token, callers, read, write, clock)
     token,
     surfaces,
     nil,
-    powers(set, callers, read, write, clock)
+    powers(set, told_now(callers), read, write, clock),
+    callers
   )
   fn(req)
     if req[:path] == "/readyz"
@@ -276,7 +276,12 @@ def door(set, token, callers, read, write, clock)
       if below.nil?
         eigyou::kyuuji::not_found(req)
       else
-        inside(assoc(req, :path, below))
+        begin
+          inside(assoc(req, :path, below))
+        rescue e
+          write_stderr(unlines(["pangea-operator-api: #{to_s(e.kind)}"]))
+          eigyou::kyuuji::json(500, {refused: "it could not be answered"})
+        end
       end
     end
   end
@@ -304,10 +309,11 @@ rescue _e
 end
 
 def login(set)
+  bound = "--request-timeout=#{to_s(set[:cluster_wait_s])}s"
   if set[:kubeconfig] == ""
-    []
+    [bound]
   else
-    ["--kubeconfig=#{set[:kubeconfig]}"]
+    [bound, "--kubeconfig=#{set[:kubeconfig]}"]
   end
 end
 
@@ -325,8 +331,8 @@ def main()
       "/healthz",
       door(
         set,
-        trim(read_file(set[:token_file])),
-        callers_in(set[:callers_file]),
+        () -> trim(read_file(set[:token_file])),
+        () -> callers_in(set[:callers_file]),
         read,
         kubectl_patch(login(set)),
         () -> now_ms
@@ -509,6 +515,26 @@ test "behind a prefix only what is under it answers, the probes aside"
   assert status("/readyz") == 200
 end
 
+test "an answer never holds the operator's own words about a failure"
+  assert not contains?(json_stringify(model), "error")
+  broken = door(
+    settings,
+    reading,
+    [],
+    (_p) -> raise(:net, "arn:aws:iam::1:role/x"),
+    nil,
+    nil
+  )
+  req = eigyou::kyuuji::with_headers(
+    eigyou::kyuuji::request("GET", "/api/v1/templates", ""),
+    [["Authorization", "Bearer #{reading}"]]
+  )
+  out = broken(req)
+  assert out[:status] == 503
+  assert not contains?(out[:body], "arn")
+  assert broken(merge(req, {path: "/graphql", query: 5}))[:status] == 500
+end
+
 test "callers are read from one file", {
   kind: :integration,
   allow: [:filesystem]
@@ -532,8 +558,9 @@ test "the door says ready only with a cluster"
 end
 
 test "the login and the one namespace are taken from the settings"
-  assert login(settings) == []
-  assert login(merge(settings, {kubeconfig: "/k"})) == ["--kubeconfig=/k"]
+  assert login(settings) == ["--request-timeout=15s"]
+  assert login(merge(settings, {kubeconfig: "/k"})) ==
+    %w[--request-timeout=15s --kubeconfig=/k]
   assert shapes("ns")[:template][:namespace] == "ns"
   other = merge(settings, {namespace: "elsewhere"})
   path = "/api/v1/templates/ns.waits"

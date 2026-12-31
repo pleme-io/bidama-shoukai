@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:b338f6bf110fddacb331144dd8331012b354f9f1655dc4ce3b28f174b620e75f",
+  "bluefile_b3": "b3:a5fee7cfff3f5c7c2a9c65940bb4cc56c6dc8b6cc4a4f3c625719026079ed1b3",
   "manifest": {
     "schema": 1,
     "name": "bidama-shoukai",
@@ -37,21 +37,13 @@
     },
     "catalog": "bidamas/CATALOG.md",
     "coverage": "gen/test-beside.b",
-    "images": {
-      "pangea-operator-api": {
-        "program": "apps/pangea-operator-api.b",
-        "repository": "ghcr.io/pleme-io/pangea-operator-api",
-        "ports": [
-          8480
-        ],
-        "deviation": {
-          "tools": [
-            "kubectl"
-          ],
-          "reason": "a cluster signs its API with an authority of its own, and only kubectl can be told to trust it"
-        }
-      }
-    }
+    "allow": [
+      "process",
+      "filesystem",
+      "environment",
+      "clock",
+      "network"
+    ]
   },
   "sources": {
     "bidama-eigyou": {
@@ -59,6 +51,164 @@
       "rev": "ff2cfc1bb8d75cfad026bad100844c9caa2b21ed",
       "narHash": "sha256-xuOQSyh2BEGR6d2sa5mhV88havrdt/MUvoaZmMzYvQY=",
       "storePath": "/nix/store/rninr0mrq1jq774acik6iwx19dprs0a6-source"
+    }
+  },
+  "capabilities": {
+    "ceiling": [
+      "process",
+      "filesystem",
+      "environment",
+      "clock",
+      "network"
+    ],
+    "unit": "definition",
+    "floor": [
+      "process",
+      "filesystem",
+      "environment",
+      "clock",
+      "network"
+    ],
+    "packages": {
+      "bidama-shoukai": [
+        "process",
+        "filesystem",
+        "environment",
+        "clock"
+      ],
+      "eigyou": [
+        "environment",
+        "clock",
+        "network"
+      ],
+      "genba": [
+        "filesystem"
+      ],
+      "heni": [
+        "process",
+        "filesystem",
+        "environment",
+        "clock"
+      ],
+      "settei": [
+        "filesystem",
+        "environment"
+      ],
+      "shisutemu": [
+        "filesystem"
+      ],
+      "shoukai": [
+        "process"
+      ]
+    },
+    "definitions": {
+      "bidama-shoukai::baseline_path": [
+        "filesystem"
+      ],
+      "bidama-shoukai::callers_in": [
+        "filesystem"
+      ],
+      "bidama-shoukai::ledger": [
+        "filesystem"
+      ],
+      "bidama-shoukai::ledger_at": [
+        "process"
+      ],
+      "bidama-shoukai::main": [
+        "process",
+        "filesystem",
+        "environment",
+        "clock"
+      ],
+      "bidama-shoukai::package_of": [
+        "filesystem"
+      ],
+      "bidama-shoukai::record": [
+        "process",
+        "filesystem"
+      ],
+      "bidama-shoukai::recorded": [
+        "filesystem"
+      ],
+      "bidama-shoukai::report": [
+        "filesystem",
+        "environment"
+      ],
+      "bidama-shoukai::root": [
+        "environment"
+      ],
+      "bidama-shoukai::specs": [
+        "filesystem"
+      ],
+      "eigyou/kyuuji::answer_wire": [
+        "network"
+      ],
+      "eigyou/kyuuji::metered": [
+        "clock"
+      ],
+      "eigyou/kyuuji::serve": [
+        "environment"
+      ],
+      "eigyou/kyuuji::serve_metered": [
+        "network"
+      ],
+      "eigyou/kyuuji::serve_metered_once": [
+        "network"
+      ],
+      "genba::sources_under": [
+        "filesystem"
+      ],
+      "genba::tests_under": [
+        "filesystem"
+      ],
+      "heni::bluefile_at_or_above": [
+        "filesystem"
+      ],
+      "heni::copy": [
+        "filesystem"
+      ],
+      "heni::fresh": [
+        "filesystem",
+        "clock"
+      ],
+      "heni::hn_test": [
+        "process",
+        "filesystem",
+        "environment"
+      ],
+      "heni::one": [
+        "filesystem"
+      ],
+      "heni::run": [
+        "filesystem"
+      ],
+      "settei::discovered_path": [
+        "filesystem"
+      ],
+      "settei::file": [
+        "environment"
+      ],
+      "settei::file_doc": [
+        "filesystem"
+      ],
+      "settei::file_format": [
+        "environment"
+      ],
+      "settei::read": [
+        "environment"
+      ],
+      "settei::settled": [
+        "environment"
+      ],
+      "shisutemu::read_or": [
+        "filesystem"
+      ],
+      "shoukai/kubernetes::kubectl": [
+        "process"
+      ],
+      "shoukai/kubernetes::kubectl_patch": [
+        "process"
+      ]
     }
   }
 }
