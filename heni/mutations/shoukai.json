@@ -8,8 +8,8 @@
   {
     "name": "a wrong token is let in",
     "file": "shoukai.b",
-    "find": "    if sent == want\n",
-    "replace": "    if sent != \"\"\n"
+    "find": "    if sent != want and known.nil?",
+    "replace": "    if false"
   },
   {
     "name": "a short token is accepted",
@@ -74,8 +74,8 @@
   {
     "name": "the token that asks may act as someone",
     "file": "shoukai.b",
-    "find": "handler(assoc(req, :caller, nil))",
-    "replace": "handler(req)"
+    "find": "handler(merge(req, {caller: caller[:name], person:}))",
+    "replace": "handler(merge({caller: caller[:name], person:}, req))"
   },
   {
     "name": "MCP shows every action to everyone",
@@ -94,5 +94,11 @@
     "file": "shoukai.b",
     "find": "if not map?(body) or has?(body, \"id\")",
     "replace": "if not map?(body)"
+  },
+  {
+    "name": "a stranger is let through",
+    "file": "shoukai.b",
+    "find": "      if person == :stranger",
+    "replace": "      if false"
   }
 ]

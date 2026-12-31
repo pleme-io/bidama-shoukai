@@ -17,7 +17,7 @@ use("shoukai", %i[answer asked_line desk power])
 use("shoukai/kubernetes", %i[at doer kubectl kubectl_patch])
 
 @doc """
-settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token. `may` names, for each action, who may do it, parted by commas; with nobody named the action is off. `declared_labels` are the labels of an object that something else keeps as a file.
+settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `may` names, for each action, who may do it, parted by commas; with nobody named the action is off. `declared_labels` are the labels of an object that something else keeps as a file.
 
     settings[:may][:approve] #=> ""
 """
@@ -228,12 +228,20 @@ def powers(set, callers, read, write, clock)
   )
 end
 
+def caller_of(name, said)
+  if string?(said)
+    {name:, token: said}
+  else
+    {name:, token: said["token"], speaks_for: said["speaks_for"] or []}
+  end
+end
+
 def callers_in(path)
   if path == ""
     []
   else
     map(
-      (e) -> {name: first(e), token: e[1]},
+      (e) -> caller_of(first(e), e[1]),
       map_entries(json_read(read_file(path)))
     )
   end
@@ -477,6 +485,9 @@ test "callers are read from one file", {
   write_file(file, "{\"ana\": \"t\"}")
   assert callers_in(file) == [{name: "ana", token: "t"}]
   assert callers_in("") == []
+  assert caller_of("agent", {"token" => "t", "speaks_for" => ["@x.io"]}) ==
+    {name: "agent", token: "t", speaks_for: ["@x.io"]}
+  assert caller_of("agent", {"token" => "t"})[:speaks_for] == []
 end
 
 test "the door says ready only with a cluster"

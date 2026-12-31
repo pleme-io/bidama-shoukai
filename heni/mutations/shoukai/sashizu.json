@@ -46,5 +46,23 @@
     "file": "sashizu.b",
     "find": "size(distinct(tokens)) != size(tokens)",
     "replace": "false"
+  },
+  {
+    "name": "a speaker acts for nobody",
+    "file": "sashizu.b",
+    "find": "  if person == :nobody",
+    "replace": "  if false"
+  },
+  {
+    "name": "any address may be named",
+    "file": "sashizu.b",
+    "find": "  elsif member?(said, for_whom) or member?(\"@#{parts[1]}\", for_whom)",
+    "replace": "  elsif true"
+  },
+  {
+    "name": "a speaker for nobody is accepted",
+    "file": "sashizu.b",
+    "find": "  if not is_empty(mute)",
+    "replace": "  if false"
   }
 ]

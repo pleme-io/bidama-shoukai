@@ -58,6 +58,10 @@ def promises()
     {
       name: "a name sent with a request is not believed",
       says: "who acts is known by their token alone"
+    },
+    {
+      name: "a caller speaks only for the people it may name, on every surface",
+      says: "a caller who asks for people names one it may name, and the receipt and the note hold both"
     }
   ]
 end

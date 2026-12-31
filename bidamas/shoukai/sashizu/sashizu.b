@@ -106,35 +106,76 @@ def noted(deed, known, caller, how)
 end
 
 @doc """
-perform: a deed done by a caller, answered with a receipt. `does` is given the deed, its checked arguments and the caller's name. It raises `:refused` or `:not_found` when nothing was changed, and that reason is told; after any other failure the caller is told that nobody knows whether it was done. Every try of a caller who may is noted on stderr with their name.
+perform: a deed done by a caller, answered with a receipt. `does` is given the deed, its checked arguments and the caller's name. It raises `:refused` or `:not_found` when nothing was changed, and that reason is told; after any other failure the caller is told that nobody knows whether it was done. Every try of a caller who may is noted on stderr with their name. A caller who speaks for people says for whom: `person` is then an address, or `:nobody` when none was said, and `does`, the receipt and the note get both.
 
     d = {name: "run_pause", args: ["id"], callers: ["ana"]}
     raised(() -> perform((_d, _k, _c) -> nil, d, {"id" => "7"}, "bo")) #=> :forbidden
 """
-def perform(does, deed, given, caller)
+def perform(does, deed, given, caller, person?)
   if caller.nil? or not member?(caller, deed[:callers])
     raise(:forbidden, "this caller may not do #{deed[:name]}")
   end
+  if person == :nobody
+    raise(
+      :forbidden,
+      "this caller acts for a person; name one in #{spoken_for}"
+    )
+  end
+  who = if person.nil?
+    caller
+  else
+    "#{person} through #{caller}"
+  end
   known = told_with(deed, given)
   begin
-    does(deed, known, caller)
+    does(deed, known, who)
   rescue e
     if member?(e.kind, %i[refused not_found])
-      noted(deed, known, caller, "refused")
+      noted(deed, known, who, "refused")
       raise(e.kind, e.message)
     end
-    noted(deed, known, caller, "unsure: #{to_s(e.kind)}")
+    noted(deed, known, who, "unsure: #{to_s(e.kind)}")
     raise(
       :unsure,
       "it is not known whether this was done; look before you ask again"
     )
   end
-  noted(deed, known, caller, "done")
-  {"action" => deed[:name], "id" => known["id"], "by" => caller}
+  noted(deed, known, who, "done")
+  {"action" => deed[:name], "id" => known["id"], "by" => who}
 end
 
 @doc """
-callers_known: the callers a service gives a token to, checked: each has a name and a token of at least 20 characters, no two share either, and everyone a deed names is one of them.
+spoken_for: the header in which a caller who speaks for people names the one who asks.
+
+    spoken_for #=> "X-On-Behalf-Of"
+"""
+def spoken_for()
+  "X-On-Behalf-Of"
+end
+
+@doc """
+person_named: the person a caller names, as an address in small letters, or nil when it may not name them. `for_whom` holds whole addresses, or a domain with its `@`.
+
+    person_named("Ana@x.io", ["@x.io"]) #=> "ana@x.io"
+    person_named("ana@x.io.evil", ["@x.io"]) #=> nil
+"""
+def person_named(text, for_whom)
+  said = downcase(text)
+  parts = split(said, "@")
+  plain = "abcdefghijklmnopqrstuvwxyz0123456789.-_+@"
+  strange = filter((c) -> not contains?(plain, c), chars(said))
+  if size(parts) != 2 or
+      parts[0] == "" or
+      size(chars(said)) > 254 or
+      not is_empty(strange)
+    nil
+  elsif member?(said, for_whom) or member?("@#{parts[1]}", for_whom)
+    said
+  end
+end
+
+@doc """
+callers_known: the callers a service gives a token to, checked: each has a name and a token of at least 20 characters, no two share either, and everyone a deed names is one of them. A caller with `speaks_for` acts only for the people that names.
 
     callers_known([], []) #=> []
 """
@@ -155,6 +196,10 @@ def callers_known(callers, served)
   )
   if not is_empty(lost)
     raise(:bad_credential, "#{first(lost)} may act and has no token")
+  end
+  mute = filter((c) -> c[:speaks_for] == [], callers)
+  if not is_empty(mute)
+    raise(:bad_credential, "#{first(mute)[:name]} speaks for nobody")
   end
   callers
 end
@@ -222,6 +267,27 @@ test "a failure that may have changed something never reads as nothing done"
   assert not contains?(told(:net)[1], "the reason")
 end
 
+test "a caller who speaks for people acts for a named one, and both are told"
+  d = first(deeds(yard, [pause], ["run_pause"]))
+  seen = (_d, _k, who) -> raise(:refused, who)
+  told = fn(person)
+    begin
+      perform(seen, d, {"id" => "7"}, "ana", person)
+    rescue e
+      [e.kind, e.message]
+    end
+  end
+  assert told("eve@x.io") == [:refused, "eve@x.io through ana"]
+  assert first(told(:nobody)) == :forbidden
+  assert perform((_d, _k, _w) -> nil, d, {"id" => "7"}, "ana", "eve@x.io") ==
+    {"action" => "run_pause", "id" => "7", "by" => "eve@x.io through ana"}
+  map(
+    (t) -> assert person_named(t, %w[@x.io bo@y.io]).nil?,
+    ["", "@x.io", "a@b@x.io", "a b@x.io", "eve@y.io", "x.io"]
+  )
+  assert person_named("BO@y.io", ["bo@y.io"]) == "bo@y.io"
+end
+
 test "callers are told apart, and nobody may act without a token of their own"
   a = {name: "ana", token: "aaaaaaaaaaaaaaaaaaaaaaaa"}
   b = {name: "bo", token: "bbbbbbbbbbbbbbbbbbbbbbbb"}
@@ -233,7 +299,8 @@ test "callers are told apart, and nobody may act without a token of their own"
       [b],
       [a, assoc(b, :name, "ana")],
       [a, assoc(b, :token, a[:token])],
-      [assoc(a, :token, "short")]
+      [assoc(a, :token, "short")],
+      [assoc(a, :speaks_for, [])]
     ]
   )
 end

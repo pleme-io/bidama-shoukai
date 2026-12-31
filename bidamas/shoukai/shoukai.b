@@ -19,7 +19,12 @@ use("jisho", [:merge])
 use("kyohi", %i[ok? raised value])
 use("moji", %i[camel_case pascal_case])
 use("retsu", %i[find_first first flat_map is_empty size])
-use("shoukai/sashizu", %i[callers_known deeds perform receipt_name])
+
+use(
+  "shoukai/sashizu",
+  %i[callers_known deeds perform person_named receipt_name spoken_for]
+)
+
 use("shoukai/toi", %i[asked columns inquiries most question])
 use("toriyose/outou")
 
@@ -355,7 +360,13 @@ def deed_routes(power, prefix)
           begin
             eigyou::kyuuji::json(
               200,
-              perform(power[:does], d, said_with(req), req[:caller])
+              perform(
+                power[:does],
+                d,
+                said_with(req),
+                req[:caller],
+                req[:person]
+              )
             )
           rescue e
             deed_reply(e)
@@ -592,7 +603,13 @@ def deed_field(power, d)
         d[:args]
       ),
       resolve: fn(_p, a, c)
-        perform(power[:does], d, snake_args(d, a), (c or {})[:caller])
+        perform(
+          power[:does],
+          d,
+          snake_args(d, a),
+          (c or {})[:caller],
+          (c or {})[:person]
+        )
       end
     }
   )
@@ -783,7 +800,7 @@ mcp: the MCP server that answers those tools, and does the actions of `power` th
 
     mcp({name: "x", version: 1, entities: {}}, nil)[:name] #=> "x"
 """
-def mcp(model, source, power?, caller?)
+def mcp(model, source, power?, caller?, person?)
   mine = filter((d) -> member?(caller, d[:callers]), served_by(power))
   eigyou::kyuuji::mcp_server(
     model[:name],
@@ -795,7 +812,7 @@ def mcp(model, source, power?, caller?)
       if not q.nil?
         json_stringify(answer(source, q, given or {}))
       elsif not d.nil?
-        json_stringify(perform(power[:does], d, given or {}, caller))
+        json_stringify(perform(power[:does], d, given or {}, caller, person))
       else
         raise(:bad_request, "there is no tool #{name}")
       end
@@ -804,30 +821,50 @@ def mcp(model, source, power?, caller?)
 end
 
 @doc """
-guarded: a handler that answers only a caller who sends `Authorization: Bearer` with the token, or with the token of one of `callers`, whose name then goes with the request as `:caller`. The first token has no name, so it can ask and never act. Anyone else is told that a token is needed and nothing more.
+guarded: a handler that answers only a caller who sends `Authorization: Bearer` with the token, or with the token of one of `callers`, whose name then goes with the request as `:caller`. The first token has no name, so it can ask and never act. A caller with `speaks_for` names the person in `X-On-Behalf-Of`, who goes with the request as `:person`; one it may not name is refused, and so is a name from anybody else. Anyone else is told that a token is needed and nothing more.
 """
 def guarded(token, handler, callers?)
   if size(chars(token or "")) < 20
     raise(:bad_credential, "the api's token is at least 20 characters")
   end
   want = blake3_hex("Bearer #{token}")
-  named = map(
-    (c) -> [blake3_hex("Bearer #{c[:token]}"), c[:name]],
-    callers or []
-  )
+  named = map((c) -> [blake3_hex("Bearer #{c[:token]}"), c], callers or [])
   if member?(want, map(first, named))
     raise(:bad_credential, "a caller has the token that only asks")
   end
   fn(req)
     sent = blake3_hex(eigyou::kyuuji::header(req, "Authorization") or "")
     known = find_first((n) -> n[0] == sent, named)
-    if sent == want
-      handler(assoc(req, :caller, nil))
-    elsif not known.nil?
-      handler(assoc(req, :caller, known[1]))
-    else
+    if sent != want and known.nil?
       eigyou::kyuuji::json(401, {refused: "a token is needed"})
+    else
+      caller = if known.nil?
+        {}
+      else
+        known[1]
+      end
+      person = asks_for(caller, eigyou::kyuuji::header(req, spoken_for))
+      if person == :stranger
+        eigyou::kyuuji::json(
+          403,
+          {refused: "this caller may not ask for that person"}
+        )
+      else
+        handler(merge(req, {caller: caller[:name], person:}))
+      end
     end
+  end
+end
+
+def asks_for(caller, said)
+  if said.nil?
+    if caller[:speaks_for].nil?
+      nil
+    else
+      :nobody
+    end
+  else
+    person_named(said, caller[:speaks_for] or []) or :stranger
   end
 end
 
@@ -862,7 +899,9 @@ def surface_routes(model, source, listen, power)
     end,
     mcp: fn()
       server = fn(req)
-        h = eigyou::kyuuji::mcp_handler(mcp(model, source, power, req[:caller]))
+        h = eigyou::kyuuji::mcp_handler(
+          mcp(model, source, power, req[:caller], req[:person])
+        )
         h(req)
       end
       map((m) -> eigyou::kyuuji::route(m, "/mcp", server), %w[GET POST])
@@ -1420,4 +1459,45 @@ end
 
 test "deed_routes"
   assert deed_routes(nil, "/api/v1") == []
+end
+
+test "a caller speaks only for the people it may name, on every surface"
+  agent = {
+    name: "agent",
+    token: "agent-0123456789abcdef0123456789",
+    speaks_for: ["@x.io"]
+  }
+  open = map((d) -> assoc(d, :callers, %w[ana agent]), declared)
+  p = power(shop, open, ["order_approve"], [ana, agent], echoed)
+  h = desk(shop, shelf, token, all_of_them, nil, p)
+  sent = fn(who, person, path, body)
+    names = if person.nil?
+      []
+    else
+      [["X-On-Behalf-Of", person]]
+    end
+    req = eigyou::kyuuji::with_headers(
+      eigyou::kyuuji::request("POST", path, ""),
+      append(
+        [["Authorization", "Bearer #{who}"], %w[Content-Type application/json]],
+        names
+      )
+    )
+    h(assoc(req, :body, body))
+  end
+  path = "/api/v1/orders/o1/approve"
+  said = json_stringify({plan_hash: "h1"})
+  tool = tool_call("order_approve", {id: "o1", plan_hash: "h1"})
+  map(
+    fn(way)
+      out = sent(agent[:token], "Eve@x.io", way[0], way[1])[:body]
+      assert contains?(out, "eve@x.io through agent")
+      alone = sent(agent[:token], nil, way[0], way[1])[:body]
+      assert contains?(alone, "acts for a person")
+    end,
+    [[path, said], ["/graphql", approval("o1")], ["/mcp", tool]]
+  )
+  assert sent(agent[:token], "eve@y.io", path, said)[:status] == 403
+  assert sent(ana[:token], "eve@x.io", path, said)[:status] == 403
+  assert sent(token, "eve@x.io", path, said)[:status] == 403
 end
