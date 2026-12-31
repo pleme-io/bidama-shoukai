@@ -1,37 +1,63 @@
 @moduledoc """
-The operator's API: what a pangea-operator keeps about its templates, for whoever may ask, and the few things a named caller may tell it to do.
+The API of an operator, served from its contract: whatever its kinds keep, for whoever may ask, and the few things a named caller may tell it to do.
 
+No kind, field or action is written here. They are in the contract, which the
+operator generates from its own types, so a new one there is on every surface.
 With no words it serves REST, GraphQL and MCP at `listen`. With words it answers
-one question and ends: `template list --phase Failed`. The cluster is reached
-through `kubectl`, with whatever login that has. An action nobody is named for
-in `may` is on no surface. Unlock and destroy are not here: the operator reads
-no request for the first, and the second stays with a person.
+one question and ends: `infrastructure_template list --phase Failed`, or writes
+the OpenAPI document: `openapi`. The cluster is reached with the login every pod
+has, or with `through: "kubectl"` as whoever runs it. An action nobody is named
+for in `may` is on no surface.
 """
 
 use("eigyou/kyuuji")
 use("jisho", [:merge])
 use("kyohi", [:raised])
-use("retsu", %i[first is_empty])
+use("retsu", %i[first is_empty size])
 use("settei")
-use("shoukai", %i[answer asked_line desk power told_now])
-use("shoukai/kubernetes", %i[at doer kubectl kubectl_patch])
+use("shoukai", %i[answer asked_line desk openapi power told_now])
+
+use(
+  "shoukai/kubernetes",
+  %i[
+    asking
+    contract
+    contract_changes
+    doer
+    inside
+    kubectl
+    kubectl_patch
+    mounted
+    patching
+  ]
+)
+
+use("shoukai/sashizu", [:deeds])
 
 @doc """
-settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `prefix` is the path everything but the probes is under, for a balancer that shares one host and sends the path on unchanged; anything outside it is not here. `may` names, for each action, who may do it, parted by commas; with nobody named the action is off. `declared_labels` are the labels of an object that something else keeps as a file.
+settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `prefix` is the path everything but the probes is under, for a balancer that shares one host and sends the path on unchanged; anything outside it is not here. `contract` is the file the operator generated, and `serves` the kinds of it that are served, parted by commas; empty for all. `may` names, for each action, who may do it: `approve=ana,bo;retry=ana`; an action that is not named is off. `most_asked` is how many questions one GraphQL request may hold; each is a walk through the cluster. `max_request` is the largest request in bytes, and `slowest` the bytes a second under which a caller is left. `cluster` is where a pod finds the API of its cluster. `declared_labels` are the labels of an object that something else keeps as a file.
 
-    settings[:may][:approve] #=> ""
+    settings[:may] #=> ""
 """
 def settings()
   {
+    contract: "/etc/operator-api/contract.json",
+    serves: "",
     listen: "127.0.0.1:8480",
     prefix: "",
     token_file: "",
     callers_file: "",
+    through: "pod",
+    cluster: "https://kubernetes.default.svc",
+    pod_token_file: mounted,
     kubeconfig: "",
     cluster_wait_s: 15,
+    most_asked: 3,
+    max_request: 262_144,
+    slowest: 8192,
     namespace: "",
     declared_labels: "engenho.pleme.io/declared-by,kustomize.toolkit.fluxcd.io/name,helm.toolkit.fluxcd.io/name",
-    may: {approve: "", retry: "", pause: "", resume: ""}
+    may: ""
   }
 end
 
@@ -39,192 +65,94 @@ def surfaces()
   %i[rest spec graphql mcp]
 end
 
-@doc """
-model: what is kept about a template.
-
-    model[:entities][:template][:key] #=> :id
-"""
-def model()
-  {
-    name: "pangea-operator",
-    version: 1,
-    entities: {
-      template: {
-        key: :id,
-        fields: {
-          id: {type: :text, null: false},
-          workspace: {type: :text, null: true},
-          phase: {type: :text, null: true},
-          phase_since: {type: :timestamp, null: true},
-          paused: {type: :bool, null: true},
-          paused_by_operator: {type: :bool, null: true},
-          protected: {type: :bool, null: true},
-          pending_plan: {type: :text, null: true},
-          approved_plan: {type: :text, null: true},
-          failures: {type: :int, null: true},
-          planned_at: {type: :timestamp, null: true},
-          applied_at: {type: :timestamp, null: true}
-        },
-        indexes: [[:workspace], [:phase], [:paused]]
-      }
-    }
-  }
-end
-
-def shapes(namespace)
-  {
-    template: {
-      api: "/apis/pangea.pleme.io/v1alpha1",
-      plural: "infrastructuretemplates",
-      namespace: if namespace == ""
-        nil
-      else
-        namespace
-      end,
-      columns: {
-        "workspace" => %w[spec pangeaNamespace],
-        "phase" => %w[status phase],
-        "phase_since" => %w[status phaseEnteredAt],
-        "paused" => %w[spec suspend],
-        "paused_by_operator" => %w[status autoSuspended],
-        "protected" => %w[spec destroyProtection],
-        "pending_plan" => %w[status pendingPlanHash],
-        "approved_plan" => %w[status approvedPlanHash],
-        "failures" => %w[status failureCount],
-        "planned_at" => %w[status lastPlannedAt],
-        "applied_at" => %w[status lastAppliedAt]
-      }
-    }
-  }
-end
-
 def named(text)
   filter((n) -> n != "", map(trim, split(text, ",")))
 end
 
 @doc """
-actions: the actions a template takes, each with those who may do it.
+allowed: who may do each action, by its name, as `may` says it: `approve=ana,bo;retry=ana`. An action that is not named there is off.
 
-    map((a) -> a[:name], actions(settings[:may])) #=> ["approve", "retry", "pause", "resume"]
+    allowed("approve=ana, bo;retry=ana") #=> {"approve" => ["ana", "bo"], "retry" => ["ana"]}
+    allowed("") #=> {}
+    raised(() -> allowed("approve")) #=> :bad_settings
 """
-def actions(may)
-  [
-    {
-      name: "approve",
-      entity: :template,
-      args: {
-        "plan_hash" => "The hash of the plan that waits, as pending_plan shows it."
-      },
-      callers: named(may[:approve]),
-      says: "Approve the one plan that waits and has this hash."
-    },
-    {
-      name: "retry",
-      entity: :template,
-      callers: named(may[:retry]),
-      says: "Ask the operator to look at a template again now."
-    },
-    {
-      name: "pause",
-      entity: :template,
-      callers: named(may[:pause]),
-      says: "Stop the operator from working on a template."
-    },
-    {
-      name: "resume",
-      entity: :template,
-      callers: named(may[:resume]),
-      says: "Let the operator work on a paused template again."
-    }
-  ]
+def allowed(text)
+  reduce(
+    fn(acc, part)
+      words = map(trim, split(part, "="))
+      if size(words) != 2 or words[0] == "" or is_empty(named(words[1]))
+        raise(:bad_settings, "may is action=name,name;action=name")
+      end
+      assoc(acc, words[0], named(words[1]))
+    end,
+    {},
+    filter((p) -> trim(p) != "", split(text, ";"))
+  )
 end
 
-def kept_elsewhere(object, labels)
-  carried = at(object, %w[metadata labels]) or {}
-  marks = filter((l) -> not get(carried, l).nil?, labels)
-  not is_empty(marks) or
-    not is_empty(at(object, %w[metadata ownerReferences]) or [])
-end
-
-def approving(object, known, _caller)
-  waits = at(object, %w[status pendingPlanHash])
-  if waits.nil?
-    raise(:refused, "no plan waits for approval")
-  end
-  if waits != known["plan_hash"]
-    raise(:refused, "another plan waits now; read it before you approve")
-  end
+def acted(action, who)
   {
-    ops: [
-      {op: "test", path: "/status/pendingPlanHash", value: waits},
-      {op: "add", path: "/status/approvedPlanHash", value: waits}
-    ],
-    part: "status"
-  }
-end
-
-def retrying(clock)
-  fn(object, _known, caller)
-    if at(object, %w[spec suspend]) == true
-      raise(:refused, "the template is paused; resume it first")
-    end
-    value = "#{clock()} #{caller}"
-    key = "pangea.pleme.io/reconcile-requested"
-    op = if at(object, %w[metadata annotations]).nil?
-      {op: "add", path: "/metadata/annotations", value: {key => value}}
-    else
-      {
-        op: "add",
-        path: "/metadata/annotations/#{replace(key, "/", "~1")}",
-        value:
-      }
-    end
-    {ops: [op], part: nil}
-  end
-end
-
-def suspending(wanted, labels)
-  fn(object, _known, _caller)
-    if kept_elsewhere(object, labels)
-      raise(
-        :refused,
-        "this template is declared elsewhere, which would put it back; change the declaration"
-      )
-    end
-    if at(object, %w[spec suspend]) == true == wanted
-      raise(:refused, "it already is so")
-    end
-    {ops: [{op: "add", path: "/spec/suspend", value: wanted}], part: nil}
-  end
-end
-
-def changes(labels, clock)
-  {
-    "template_approve" => approving,
-    "template_retry" => retrying(clock),
-    "template_pause" => suspending(true, labels),
-    "template_resume" => suspending(false, labels)
+    name: action["name"],
+    entity: action["entity"],
+    args: action["args"] or {},
+    callers: who,
+    says: action["says"]
   }
 end
 
 @doc """
-powers: the actions that have someone who may do them, with those callers; nil when there are none.
-
-    powers(settings, [], nil, nil, nil) #=> nil
+powers: the actions of the contract that have someone who may do them, with those callers; nil when there are none. A name in `may` that is no action stops the start.
 """
-def powers(set, callers, read, write, clock)
-  open = filter((a) -> not is_empty(a[:callers]), actions(set[:may]))
+def powers(set, said, callers, read, write, clock)
+  may = allowed(set[:may])
+  names = map((a) -> a["name"], said[:actions])
+  strange = filter((n) -> not member?(n, names), map(first, map_entries(may)))
+  if not is_empty(strange)
+    raise(:bad_settings, "there is no action #{join(strange, ", ")}")
+  end
+  open = filter((a) -> not get(may, a["name"]).nil?, said[:actions])
   power(
-    model,
-    open,
-    map((a) -> "template_#{a[:name]}", open),
+    said[:model],
+    map((a) -> acted(a, get(may, a["name"])), open),
+    map((a) -> "#{a["entity"]}_#{a["name"]}", open),
     callers,
     doer(
-      shapes(set[:namespace]),
-      changes(named(set[:declared_labels]), clock),
+      said[:shapes],
+      contract_changes(open, named(set[:declared_labels]), clock),
       read,
       write
     )
+  )
+end
+
+@doc """
+spoken: the contract at `contract`, for the kinds in `serves`, or for every kind when that is empty. Kept to one namespace, those are the kinds that live in one.
+"""
+def spoken(set)
+  said_in(set, json_read(read_file(set[:contract])))
+end
+
+def said_in(set, text)
+  kinds = named(set[:serves])
+  every = map(
+    first,
+    filter(
+      (e) -> set[:namespace] == "" or e[1]["namespaced"] == true,
+      map_entries(text["entities"])
+    )
+  )
+  contract(
+    text,
+    if is_empty(kinds)
+      every
+    else
+      kinds
+    end,
+    if set[:namespace] == ""
+      nil
+    else
+      set[:namespace]
+    end
   )
 end
 
@@ -247,22 +175,19 @@ def callers_in(path)
   end
 end
 
-def templates(set, read)
-  shoukai::kubernetes::source(model, shapes(set[:namespace]), read)
-end
-
 @doc """
 door: everything the API answers, as one handler. `/readyz` asks for no token and says only whether the cluster answers.
 """
-def door(set, token, callers, read, write, clock)
+def door(set, said, token, callers, read, write, clock)
   inside = desk(
-    model,
-    templates(set, read),
+    said[:model],
+    shoukai::kubernetes::source(said[:model], said[:shapes], read),
     token,
     surfaces,
     nil,
-    powers(set, told_now(callers), read, write, clock),
-    callers
+    powers(set, said, told_now(callers), read, write, clock),
+    callers,
+    set[:most_asked]
   )
   fn(req)
     if req[:path] == "/readyz"
@@ -290,7 +215,7 @@ end
 @doc """
 under: a path without the prefix it is under, or nil when it is not under it. A prefix ends where a segment ends.
 
-    under("/operator", "/operator/api/v1/templates") #=> "/api/v1/templates"
+    under("/operator", "/operator/mcp") #=> "/mcp"
     under("/operator", "/operators/mcp") #=> nil
     under("", "/mcp") #=> "/mcp"
 """
@@ -317,30 +242,220 @@ def login(set)
   end
 end
 
-def said(set, read, words)
-  a = asked_line(model, words)
-  json_stringify(answer(templates(set, read), a[:question], a[:given]))
+def line(said, read, words)
+  a = asked_line(said[:model], words)
+  ask = shoukai::kubernetes::source(said[:model], said[:shapes], read)
+  json_stringify(answer(ask, a[:question], a[:given]))
+end
+
+@doc """
+listening: how the server listens: the largest request, and the bytes a second under which a caller is left.
+
+    listening({max_request: 10, slowest: 5}) #=> {max_request: 10, slowest: 5}
+"""
+def listening(set)
+  {max_request: set[:max_request], slowest: set[:slowest]}
+end
+
+@doc """
+ways: how the cluster is read and written, as `through` says.
+
+    raised(() -> ways({through: "x"})) #=> :bad_settings
+"""
+def ways(set)
+  if set[:through] == "pod"
+    ask = inside(
+      set[:cluster],
+      set[:pod_token_file],
+      set[:cluster_wait_s] * 1000
+    )
+    {read: asking(ask), write: patching(ask)}
+  elsif set[:through] == "kubectl"
+    {read: kubectl(login(set)), write: kubectl_patch(login(set))}
+  else
+    raise(:bad_settings, "through is pod or kubectl")
+  end
+end
+
+@doc """
+document: the OpenAPI document of the contract with every action in it, whoever may do it: what clients are generated from.
+"""
+def document(said, prefix)
+  every = map((a) -> acted(a, ["somebody"]), said[:actions])
+  names = map((a) -> "#{a["entity"]}_#{a["name"]}", said[:actions])
+  all = {deeds: deeds(said[:model], every, names), callers: [], does: nil}
+  openapi(said[:model], "#{prefix}/api/v1", all)
 end
 
 def main()
   set = settei::read("pangea-operator-api", settings)
-  read = kubectl(login(set))
-  if is_empty(argv)
-    eigyou::kyuuji::serve(
+  said = spoken(set)
+  if argv == ["openapi"]
+    write_stdout(unlines([json_stringify(document(said, set[:prefix]))]))
+  elsif is_empty(argv)
+    reach = ways(set)
+    eigyou::kyuuji::serve_metered(
       set[:listen],
       "/healthz",
       door(
         set,
+        said,
         () -> trim(read_file(set[:token_file])),
         () -> callers_in(set[:callers_file]),
-        read,
-        kubectl_patch(login(set)),
+        reach[:read],
+        reach[:write],
         () -> now_ms
-      )
+      ),
+      "pangea-operator-api",
+      listening(set)
     )
   else
-    write_stdout(unlines([said(set, read, argv)]))
+    write_stdout(unlines([line(said, ways(set)[:read], argv)]))
   end
+end
+
+def sample()
+  {
+    "name" => "pangea-operator",
+    "version" => 1,
+    "entities" => {
+      "infrastructure_template" => {
+        "says" => "",
+        "api" => "/apis/pangea.pleme.io/v1alpha1",
+        "plural" => "infrastructuretemplates",
+        "namespaced" => true,
+        "many" => "infrastructure_templates",
+        "fields" => {
+          "phase" => {
+            "type" => "text",
+            "path" => %w[status phase],
+            "says" => "Current phase of the template lifecycle.",
+            "one_of" => %w[Ready Failed Planned],
+            "filter" => true
+          },
+          "suspend" => {
+            "type" => "bool",
+            "path" => %w[spec suspend],
+            "says" => "Suspend reconciliation for this template",
+            "filter" => true
+          },
+          "pending_plan_hash" => {
+            "type" => "text",
+            "path" => %w[status pendingPlanHash],
+            "says" => "Hash of the pending plan awaiting approv",
+            "filter" => false
+          },
+          "failure_count" => {
+            "type" => "int",
+            "path" => %w[status failureCount],
+            "says" => "Number of consecutive failures.",
+            "filter" => false
+          },
+          "last_applied_at" => {
+            "type" => "timestamp",
+            "path" => %w[status lastAppliedAt],
+            "says" => "Timestamp of the last successful apply.",
+            "filter" => false
+          },
+          "pangea_namespace" => {
+            "type" => "text",
+            "path" => %w[spec pangeaNamespace],
+            "says" => "Pangea namespace for state isolation.",
+            "filter" => true
+          }
+        }
+      },
+      "operator_policy" => {
+        "says" => "",
+        "api" => "/apis/pangea.pleme.io/v1alpha1",
+        "plural" => "operatorpolicies",
+        "namespaced" => false,
+        "many" => "operator_policies",
+        "fields" => {
+          "global_suspend" => {
+            "type" => "bool",
+            "path" => %w[spec globalSuspend],
+            "filter" => true
+          }
+        }
+      }
+    },
+    "actions" => [
+      {
+        "name" => "approve",
+        "entity" => "infrastructure_template",
+        "says" => "Approve the one plan that waits and has this hash.",
+        "args" => {
+          "plan_hash" => "The hash of the plan that waits, as pending_plan_hash shows it."
+        },
+        "refuses" => [
+          {
+            "when" => {"absent" => %w[status pendingPlanHash]},
+            "says" => "no plan waits for approval"
+          },
+          {
+            "when" => {
+              "differs_from_arg" => [%w[status pendingPlanHash], "plan_hash"]
+            },
+            "says" => "another plan waits now; read it before you approve"
+          }
+        ],
+        "part" => "status",
+        "writes" => {"arg" => [%w[status approvedPlanHash], "plan_hash"]}
+      },
+      {
+        "name" => "retry",
+        "entity" => "infrastructure_template",
+        "says" => "Ask the operator to look at a template again now.",
+        "args" => {},
+        "refuses" => [
+          {
+            "when" => {"is" => [%w[spec suspend], true]},
+            "says" => "the template is paused; resume it first"
+          }
+        ],
+        "writes" => {"mark" => "pangea.pleme.io/reconcile-requested"}
+      },
+      {
+        "name" => "pause",
+        "entity" => "infrastructure_template",
+        "says" => "Stop the operator from working on a template.",
+        "args" => {},
+        "refuses" => [
+          {
+            "when" => "declared_elsewhere",
+            "says" => "this template is declared elsewhere, which would put it back; change the declaration"
+          },
+          {
+            "when" => {"is" => [%w[spec suspend], true]},
+            "says" => "it already is so"
+          }
+        ],
+        "writes" => {"value" => [%w[spec suspend], true]}
+      },
+      {
+        "name" => "resume",
+        "entity" => "infrastructure_template",
+        "says" => "Let the operator work on a paused template again.",
+        "args" => {},
+        "refuses" => [
+          {
+            "when" => "declared_elsewhere",
+            "says" => "this template is declared elsewhere, which would put it back; change the declaration"
+          },
+          {
+            "when" => {"is_not" => [%w[spec suspend], true]},
+            "says" => "it already is so"
+          }
+        ],
+        "writes" => {"value" => [%w[spec suspend], false]}
+      }
+    ]
+  }
+end
+
+def spoke(set)
+  said_in(set, sample)
 end
 
 def held(name, spec, status, meta?)
@@ -363,6 +478,11 @@ def cluster(path)
     "/version" => {"major" => "1"},
     "#{base}/infrastructuretemplates?limit=500" => {"items" => [waiting]},
     "#{one}/waits" => waiting,
+    "#{base}/operatorpolicies/all" => {
+      "metadata" => {"name" => "all"},
+      "spec" => {"globalSuspend" => false}
+    },
+    "#{base}/operatorpolicies?limit=500" => {"items" => []},
     "#{one}/calm" => held("calm", {}, {"phase" => "Ready"}),
     "#{one}/paused" => held(
       "paused",
@@ -390,10 +510,7 @@ def cluster(path)
 end
 
 def everyone()
-  merge(
-    settings,
-    {may: {approve: "ana", retry: "ana", pause: "ana", resume: "ana, bo"}}
-  )
+  merge(settings, {may: "approve=ana;retry=ana;pause=ana;resume=ana, bo"})
 end
 
 def people()
@@ -408,7 +525,7 @@ def reading()
 end
 
 def told(set, who, method, path, body, write)
-  h = door(set, reading, people, cluster, write, () -> 17)
+  h = door(set, spoke(set), reading, people, cluster, write, () -> 17)
   req = eigyou::kyuuji::with_headers(
     eigyou::kyuuji::request(method, path, ""),
     [["Authorization", "Bearer #{who}"], %w[Content-Type application/json]]
@@ -425,7 +542,7 @@ def tried(name, action, body)
     everyone,
     people[0][:token],
     "POST",
-    "/api/v1/templates/ns.#{name}/#{action}",
+    "/api/v1/infrastructure_templates/ns.#{name}/#{action}",
     body,
     shown
   )
@@ -433,11 +550,18 @@ def tried(name, action, body)
 end
 
 test "a template is told as the operator keeps it"
-  out = told(settings, reading, "GET", "/api/v1/templates/ns.waits", "", nil)
+  out = told(
+    settings,
+    reading,
+    "GET",
+    "/api/v1/infrastructure_templates/ns.waits",
+    "",
+    nil
+  )
   row = json_read(out[:body])
-  assert row["pending_plan"] == "h1"
+  assert row["pending_plan_hash"] == "h1"
   assert row["phase"] == "Planned"
-  assert row["paused"].nil?
+  assert row["suspend"].nil?
 end
 
 test "approve writes only the hash that waits, and holds it to what is there"
@@ -481,7 +605,7 @@ end
 
 test "with nobody named nothing can be changed, and one name opens one action"
   never = (_k, _n, _o, _c) -> raise(:refused, "written")
-  path = "/api/v1/templates/ns.calm"
+  path = "/api/v1/infrastructure_templates/ns.calm"
   post = fn(set, who, action)
     told(set, who, "POST", "#{path}/#{action}", "", never)[:status]
   end
@@ -491,7 +615,7 @@ test "with nobody named nothing can be changed, and one name opens one action"
     end,
     %w[approve retry pause resume unlock destroy]
   )
-  only = merge(settings, {may: merge(settings[:may], {retry: "ana"})})
+  only = merge(settings, {may: "retry=ana"})
   assert post(only, people[0][:token], "retry") == 409
   assert member?(post(only, people[0][:token], "pause"), [404, 405])
   assert post(only, people[1][:token], "retry") == 403
@@ -499,26 +623,26 @@ test "with nobody named nothing can be changed, and one name opens one action"
 end
 
 test "a name in may without a token stops the start"
-  lost = merge(settings, {may: merge(settings[:may], {retry: "eve"})})
-  assert raised(() -> powers(lost, people, cluster, nil, nil)) ==
+  lost = merge(settings, {may: "retry=eve"})
+  assert raised(() -> powers(lost, spoke(lost), people, cluster, nil, nil)) ==
     :bad_credential
 end
 
 test "behind a prefix only what is under it answers, the probes aside"
   set = merge(settings, {prefix: "/operator"})
   status = (path) -> told(set, reading, "GET", path, "", nil)[:status]
-  assert status("/operator/api/v1/templates/ns.waits") == 200
+  assert status("/operator/api/v1/infrastructure_templates/ns.waits") == 200
   map(
     (p) -> assert status(p) == 404,
-    %w[/api/v1/templates/ns.waits /operator /operatorx/mcp /]
+    %w[/api/v1/infrastructure_templates/ns.waits /operator /operatorx/mcp /]
   )
   assert status("/readyz") == 200
 end
 
 test "an answer never holds the operator's own words about a failure"
-  assert not contains?(json_stringify(model), "error")
   broken = door(
     settings,
+    spoke(settings),
     reading,
     [],
     (_p) -> raise(:net, "arn:aws:iam::1:role/x"),
@@ -526,7 +650,7 @@ test "an answer never holds the operator's own words about a failure"
     nil
   )
   req = eigyou::kyuuji::with_headers(
-    eigyou::kyuuji::request("GET", "/api/v1/templates", ""),
+    eigyou::kyuuji::request("GET", "/api/v1/infrastructure_templates", ""),
     [["Authorization", "Bearer #{reading}"]]
   )
   out = broken(req)
@@ -550,7 +674,7 @@ end
 
 test "the door says ready only with a cluster"
   status = fn(read)
-    h = door(settings, reading, [], read, nil, nil)
+    h = door(settings, spoke(settings), reading, [], read, nil, nil)
     h(eigyou::kyuuji::request("GET", "/readyz", ""))[:status]
   end
   assert status(cluster) == 200
@@ -558,19 +682,89 @@ test "the door says ready only with a cluster"
 end
 
 test "the login and the one namespace are taken from the settings"
+  assert procedure?(ways(settings)[:write])
+  assert procedure?(ways(merge(settings, {through: "kubectl"}))[:read])
   assert login(settings) == ["--request-timeout=15s"]
   assert login(merge(settings, {kubeconfig: "/k"})) ==
     %w[--request-timeout=15s --kubeconfig=/k]
-  assert shapes("ns")[:template][:namespace] == "ns"
   other = merge(settings, {namespace: "elsewhere"})
-  path = "/api/v1/templates/ns.waits"
+  path = "/api/v1/infrastructure_templates/ns.waits"
   assert told(other, reading, "GET", path, "", nil)[:status] == 404
 end
 
 test "a question on the command line is answered as JSON, and nothing can be done there"
-  line = said(settings, cluster, %w[template get --id ns.waits])
-  assert json_read(line)["pending_plan"] == "h1"
+  said = line(
+    spoke(settings),
+    cluster,
+    %w[infrastructure_template get --id ns.waits]
+  )
+  assert json_read(said)["pending_plan_hash"] == "h1"
   assert raised(
-    () -> said(everyone, cluster, %w[template retry --id ns.calm])
+    fn()
+      line(
+        spoke(everyone),
+        cluster,
+        %w[infrastructure_template retry --id ns.calm]
+      )
+    end
   ) == :usage
+end
+
+test "every kind of the contract is served, one that is in no namespace by its name alone"
+  ask = fn(set, path)
+    out = told(set, reading, "GET", "/api/v1/#{path}", "", nil)
+    [out[:status], json_read(out[:body])]
+  end
+  assert ask(settings, "operator_policies/all") ==
+    [200, {"id" => "all", "global_suspend" => false}]
+  assert ask(settings, "operator_policies") == [200, []]
+  kept = merge(settings, {namespace: "ns"})
+  assert map(first, map_entries(spoke(kept)[:shapes])) ==
+    ["infrastructure_template"]
+  only = merge(settings, {serves: "infrastructure_template"})
+  assert get(
+    told(only, reading, "GET", "/api/v1/operator_policies", "", nil),
+    :status
+  ) == 404
+  assert raised(() -> spoke(merge(settings, {serves: "x"}))) == :bad_contract
+end
+
+test "the document has every kind with its words and every action, and no id twice"
+  doc = json_read(json_stringify(document(spoke(settings), "/operator")))
+  paths = map(first, map_entries(doc["paths"]))
+  assert member?(
+    "/operator/api/v1/infrastructure_templates/{id}/approve",
+    paths
+  )
+  assert member?("/operator/api/v1/operator_policies/{id}", paths)
+  phase = get(
+    doc["components"]["schemas"]["InfrastructureTemplate"]["properties"],
+    "phase"
+  )
+  assert contains?(json_stringify(phase), "\"Planned\"")
+end
+
+test "may names only actions of the contract"
+  odd = merge(settings, {may: "destroy=ana"})
+  assert raised(() -> powers(odd, spoke(odd), people, nil, nil, nil)) ==
+    :bad_settings
+end
+
+test "a tool takes the words and the truth values its schema names"
+  ask = fn(args)
+    body = json_stringify(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {name: "infrastructure_template_list", arguments: args}
+      }
+    )
+    told(settings, reading, "POST", "/mcp", body, nil)
+  end
+  out = ask({phase: "Planned", limit: 5})
+  assert contains?(out[:body], "ns.waits")
+  assert not contains?(ask({phase: "Ready"})[:body], "ns.waits")
+  assert not contains?(ask({suspend: true})[:body], "ns.waits")
+  assert not contains?(ask({suspend: true})[:body], "refused")
 end

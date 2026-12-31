@@ -1,10 +1,10 @@
-heni-caught: shoukai 19
-heni-total: shoukai 19
-heni-caught: shoukai/kubernetes 15
-heni-total: shoukai/kubernetes 15
+heni-caught: shoukai 20
+heni-total: shoukai 20
+heni-caught: shoukai/kubernetes 25
+heni-total: shoukai/kubernetes 25
 heni-caught: shoukai/postgres 7
 heni-total: shoukai/postgres 7
 heni-caught: shoukai/sashizu 11
 heni-total: shoukai/sashizu 11
-heni-caught: shoukai/toi 5
-heni-total: shoukai/toi 5
+heni-caught: shoukai/toi 6
+heni-total: shoukai/toi 6

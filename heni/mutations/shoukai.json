@@ -62,8 +62,8 @@
   {
     "name": "an id is optional in the document",
     "file": "shoukai.b",
-    "find": "required: a == \"id\", schema:",
-    "replace": "required: false, schema:"
+    "find": "required: a == \"id\",",
+    "replace": "required: false,"
   },
   {
     "name": "money is a number",
@@ -104,7 +104,7 @@
   {
     "name": "a query asks without end",
     "file": "shoukai.b",
-    "find": "    if size(asks) > most_asked",
+    "find": "    if size(asks) > limit",
     "replace": "    if false"
   },
   {
@@ -112,5 +112,11 @@
     "file": "shoukai.b",
     "find": "        toriyose::outou::fragment_defs(value(doc))",
     "replace": "        []"
+  },
+  {
+    "name": "a desk cannot name its own most",
+    "file": "shoukai.b",
+    "find": "  limit = most or most_asked\n",
+    "replace": "  limit = most_asked\n"
   }
 ]

@@ -14,14 +14,14 @@
   {
     "name": "another namespace is answered",
     "file": "kubernetes.b",
-    "find": "if not shape[:namespace].nil? and shape[:namespace] != place[0]\n        []",
-    "replace": "if false\n        []"
+    "find": "      if outside?(shape, place)\n        []",
+    "replace": "      if false\n        []"
   },
   {
     "name": "a list leaves its namespace",
     "file": "kubernetes.b",
-    "find": "  if shape[:namespace].nil?\n    \"#{shape[:api]}/#{shape[:plural]}\"",
-    "replace": "  if true\n    \"#{shape[:api]}/#{shape[:plural]}\""
+    "find": "  if shape[:namespace].nil? or shape[:wide] == true\n",
+    "replace": "  if true\n"
   },
   {
     "name": "a filter keeps everything",
@@ -68,7 +68,7 @@
   {
     "name": "an action leaves its namespace",
     "file": "kubernetes.b",
-    "find": "    if not shape[:namespace].nil? and shape[:namespace] != place[0]\n      raise(:not_found",
+    "find": "    if outside?(shape, place)\n      raise(:not_found",
     "replace": "    if false\n      raise(:not_found"
   },
   {
@@ -86,7 +86,67 @@
   {
     "name": "a change nobody heard of reads as done",
     "file": "kubernetes.b",
-    "find": "    raise(:unreachable, \"the cluster did not say it was changed\")",
-    "replace": "    :changed"
+    "find": "  else\n    raise(:unreachable, \"the cluster did not say it was changed\")\n  end\nend\n",
+    "replace": "  else\n    :changed\n  end\nend\n"
+  },
+  {
+    "name": "a cluster that refuses the pod looks like no object",
+    "file": "kubernetes.b",
+    "find": "    elsif out[0] == 404\n      nil\n",
+    "replace": "    elsif out[0] >= 400\n      nil\n"
+  },
+  {
+    "name": "a patch that was refused reads as unknown",
+    "file": "kubernetes.b",
+    "find": "elsif member?(out[0], [400, 403, 409, 422])",
+    "replace": "elsif member?(out[0], [400, 403, 409])"
+  },
+  {
+    "name": "a patch goes to the object in place of its part",
+    "file": "kubernetes.b",
+    "find": "      \"/#{change[:part]}\"\n",
+    "replace": "      \"\"\n"
+  },
+  {
+    "name": "an answer nobody understands reads as done",
+    "file": "kubernetes.b",
+    "find": "    else\n      raise(:unreachable, \"the cluster did not say it was changed\")\n",
+    "replace": "    else\n      :changed\n"
+  },
+  {
+    "name": "a patch is not held to what was looked at",
+    "file": "kubernetes.b",
+    "find": "        [{op: \"test\", path: pointer(path), value: at(object, path)}]\n",
+    "replace": "        []\n"
+  },
+  {
+    "name": "an object kept elsewhere may be paused",
+    "file": "kubernetes.b",
+    "find": "    not is_empty(at(object, %w[metadata ownerReferences]) or [])\n",
+    "replace": "    false\n"
+  },
+  {
+    "name": "a refusal nobody knows is skipped",
+    "file": "kubernetes.b",
+    "find": "      raise(:bad_contract, \"nobody here knows what #{e[0]} means\")\n",
+    "replace": "      false\n"
+  },
+  {
+    "name": "a type nobody knows is served as text",
+    "file": "kubernetes.b",
+    "find": "  if type.nil?\n    raise(:bad_contract, \"#{entity}.#{name}",
+    "replace": "  if false\n    raise(:bad_contract, \"#{entity}.#{name}"
+  },
+  {
+    "name": "a slash in a name ends the path",
+    "file": "kubernetes.b",
+    "find": "replace(replace(p, \"~\", \"~0\"), \"/\", \"~1\")",
+    "replace": "replace(p, \"~\", \"~0\")"
+  },
+  {
+    "name": "a kind without a namespace is asked for in one",
+    "file": "kubernetes.b",
+    "find": "    [nil, parted(\"x.#{id}\")[1]]\n",
+    "replace": "    [\"ns\", parted(\"x.#{id}\")[1]]\n"
   }
 ]

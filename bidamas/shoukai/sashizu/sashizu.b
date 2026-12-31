@@ -7,6 +7,7 @@ shoukai/sashizu (指図, an instruction) — what a model lets a caller do, decl
 use("kyohi", [:raised])
 use("moji", [:pascal_case])
 use("retsu", %i[first flat_map is_empty size])
+use("shoukai/toi", [:many])
 
 @doc """
 receipt_name: the type a deed answers with, so no entity may have this name.
@@ -38,7 +39,7 @@ def fit(model, d)
   {
     name: called,
     entity: d[:entity],
-    path: "/#{to_s(d[:entity])}s/:id/#{d[:name]}",
+    path: "/#{many(to_s(d[:entity]), get(model[:entities], d[:entity]))}/:id/#{d[:name]}",
     args: cons("id", map(first, map_entries(d[:args] or {}))),
     notes: d[:args] or {},
     callers: d[:callers],

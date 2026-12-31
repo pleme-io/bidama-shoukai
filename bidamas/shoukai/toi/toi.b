@@ -35,12 +35,30 @@ def columns(model, entity)
   )
 end
 
+def words_of(e)
+  reduce(
+    (acc, f) -> assoc(acc, to_s(first(f)), f[1][:one_of]),
+    {},
+    filter((f) -> size(f[1][:one_of] or []) > 0, map_entries(e[:fields]))
+  )
+end
+
 def filters_of(e)
   single = filter((i) -> size(i) == 1, e[:indexes] or [])
   append(
     map((i) -> to_s(first(i)), single),
     map((r) -> "#{to_s(first(r))}_id", map_entries(e[:relations] or {}))
   )
+end
+
+@doc """
+many: what more than one of an entity is called: its `many`, or its name with an s.
+
+    many("run", {}) #=> "runs"
+    many("policy", {many: "policies"}) #=> "policies"
+"""
+def many(name, e)
+  e[:many] or "#{name}s"
 end
 
 @doc """
@@ -53,12 +71,13 @@ def inquiries(model)
     map_entries(model[:entities]),
     fn(pair)
       name = to_s(first(pair))
+      all = many(name, pair[1])
       [
         {
           name: "#{name}_get",
           entity: first(pair),
           verb: :get,
-          path: "/#{name}s/:id",
+          path: "/#{all}/:id",
           args: ["id"],
           says: "One #{name}, by its id."
         },
@@ -66,9 +85,10 @@ def inquiries(model)
           name: "#{name}_list",
           entity: first(pair),
           verb: :list,
-          path: "/#{name}s",
+          path: "/#{all}",
           args: append(filters_of(pair[1]), %w[before limit]),
-          says: "The #{name}s kept, the newest id first."
+          words: words_of(pair[1]),
+          says: "The #{all} kept, the newest id first."
         }
       ]
     end
@@ -105,6 +125,10 @@ def asked(q, given)
       if v.nil? or a == "limit"
         acc
       else
+        words = get(q[:words] or {}, a)
+        if not words.nil? and not member?(to_s(v), words)
+          raise(:bad_request, "#{a} is one of #{join(words, ", ")}")
+        end
         assoc(acc, a, to_s(v))
       end
     end,
@@ -171,4 +195,20 @@ test "a question's arguments are checked before any source sees them"
   one = question(shop, :run, :get)
   assert raised(() -> asked(one, {})) == :bad_request
   assert asked(one, {"id" => 7}) == {"id" => "7"}
+end
+
+test "a filter of a closed set takes only its words, so a slip is no empty answer"
+  field = {type: :text, one_of: %w[Ready Failed]}
+  m = {
+    entities: {
+      run: {
+        key: :id,
+        fields: {id: {type: :text}, phase: field},
+        indexes: [[:phase]]
+      }
+    }
+  }
+  q = question(m, :run, :list)
+  assert asked(q, {"phase" => "Failed"})["phase"] == "Failed"
+  assert raised(() -> asked(q, {"phase" => "failed"})) == :bad_request
 end

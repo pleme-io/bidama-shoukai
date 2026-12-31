@@ -25,7 +25,7 @@ use(
   %i[callers_known deeds perform person_named receipt_name spoken_for]
 )
 
-use("shoukai/toi", %i[asked columns inquiries most question])
+use("shoukai/toi", %i[asked columns inquiries many most question])
 use("toriyose/outou")
 
 @doc """
@@ -68,6 +68,18 @@ def arg_schema(name)
   end
 end
 
+@doc """
+filter_schema: what the document says of one argument of a question: a filter has the type and the words of the column it asks for, so a client cannot ask for a word that does not exist.
+"""
+def filter_schema(model, q, name)
+  field = field_of(model, q[:entity], name)
+  if name == "id" or field[:type].nil?
+    arg_schema(name)
+  else
+    column_schema(field[:type], assoc(field, :null, false))
+  end
+end
+
 def field_schema(type)
   if type == :timestamp
     {type: "string", format: "date-time"}
@@ -83,11 +95,44 @@ def field_schema(type)
 end
 
 def optional?(model, entity, name)
+  field_of(model, entity, name)[:null] != false
+end
+
+@doc """
+column_schema: what the document says of one column: its type, and the words it can be and what it means when the model has them, as `one_of` and `says`.
+
+    column_schema(:text, {one_of: ["a"], null: false}) #=> {enum: ["a"], type: "string"}
+    column_schema(:int, {says: "How many."}) #=> {anyOf: [{type: "integer"}, {type: "null"}], description: "How many."}
+"""
+def column_schema(type, field)
+  words = field[:one_of] or []
+  bare = if is_empty(words)
+    field_schema(type)
+  else
+    assoc(field_schema(type), :enum, words)
+  end
+  whole = if field[:null] == false
+    bare
+  else
+    {anyOf: [bare, {type: "null"}]}
+  end
+  if (field[:says] or "") == ""
+    whole
+  else
+    assoc(whole, :description, field[:says])
+  end
+end
+
+def field_of(model, entity, name)
   f = find_first(
     (e) -> to_s(first(e)) == name,
     map_entries(get(model[:entities], entity)[:fields])
   )
-  f.nil? or f[1][:null]
+  if f.nil?
+    {}
+  else
+    f[1]
+  end
 end
 
 def object_schema(model, entity)
@@ -101,15 +146,7 @@ def object_schema(model, entity)
     ),
     properties: reduce(
       fn(acc, c)
-        assoc(
-          acc,
-          c[0],
-          if optional?(model, entity, c[0])
-            {anyOf: [field_schema(c[1]), {type: "null"}]}
-          else
-            field_schema(c[1])
-          end
-        )
+        assoc(acc, c[0], column_schema(c[1], field_of(model, entity, c[0])))
       end,
       {},
       cols
@@ -126,7 +163,7 @@ def refused_as(why)
   }
 end
 
-def operation(q)
+def operation(model, q)
   shape = {"$ref" => "#/components/schemas/#{pascal_case(to_s(q[:entity]))}"}
   body = if q[:verb] == :get
     shape
@@ -146,7 +183,12 @@ def operation(q)
     summary: q[:says],
     parameters: map(
       fn(a)
-        {name: a, in: kept_where(a), required: a == "id", schema: arg_schema(a)}
+        {
+          name: a,
+          in: kept_where(a),
+          required: a == "id",
+          schema: filter_schema(model, q, a)
+        }
       end,
       q[:args]
     ),
@@ -263,7 +305,7 @@ def openapi(model, prefix, power?)
         assoc(
           acc,
           "#{prefix}#{replace(q[:path], ":id", "{id}")}",
-          {get: operation(q)}
+          {get: operation(model, q)}
         )
       end,
       reduce(
@@ -515,7 +557,7 @@ def spread(model, seen)
   end
 end
 
-def root_field(_model, source, q, more?)
+def root_field(model, source, q, more?)
   type = pascal_case(to_s(q[:entity]))
   called = camel_case(to_s(q[:entity]))
   ask = (given) -> answer(source, q, snake_args(q, given))
@@ -533,7 +575,7 @@ def root_field(_model, source, q, more?)
     )
   else
     toriyose::outou::field(
-      "#{called}s",
+      camel_case(many(to_s(q[:entity]), get(model[:entities], q[:entity]))),
       "[#{type}!]!",
       merge(
         {
@@ -775,7 +817,7 @@ def tools(model)
             []
           end,
           properties: reduce(
-            (acc, a) -> assoc(acc, a, arg_schema(a)),
+            (acc, a) -> assoc(acc, a, filter_schema(model, q, a)),
             {},
             q[:args]
           )
@@ -886,7 +928,7 @@ def asks_for(caller, said)
 end
 
 @doc """
-most_asked: the most questions one GraphQL request may hold, wherever they stand in it.
+most_asked: the most questions one GraphQL request may hold, wherever they stand in it, when a desk names no other number.
 
     most_asked #=> 10
 """
@@ -913,7 +955,7 @@ def asks_of(model, text)
     map_entries(model[:entities]),
     fn(e)
       one = camel_case(to_s(first(e)))
-      [one, "#{one}s"]
+      [one, camel_case(many(to_s(first(e)), e[1]))]
     end
   )
   doc = toriyose::outou::parse(text)
@@ -930,7 +972,8 @@ def asks_of(model, text)
   end
 end
 
-def graphql_routes(model, sc)
+def graphql_routes(model, sc, most?)
+  limit = most or most_asked
   h = fn(req)
     params = toriyose::outou::http_params(req)
     asks = if ok?(params)
@@ -938,14 +981,10 @@ def graphql_routes(model, sc)
     else
       []
     end
-    if size(asks) > most_asked
+    if size(asks) > limit
       eigyou::kyuuji::json(
         400,
-        {
-          errors: [
-            {message: "one request asks at most #{most_asked} questions"}
-          ]
-        }
+        {errors: [{message: "one request asks at most #{limit} questions"}]}
       )
     else
       toriyose::outou::http_answer(sc, req)
@@ -954,7 +993,7 @@ def graphql_routes(model, sc)
   map((m) -> eigyou::kyuuji::route(m, "/graphql", h), %w[GET POST])
 end
 
-def surface_routes(model, source, listen, power)
+def surface_routes(model, source, listen, power, most?)
   prefix = "/api/v1"
   {
     rest: fn()
@@ -970,7 +1009,7 @@ def surface_routes(model, source, listen, power)
       ]
     end,
     graphql: fn()
-      asked = graphql_routes(model, graphql(model, source, power))
+      asked = graphql_routes(model, graphql(model, source, power), most)
       if listen.nil?
         asked
       else
@@ -993,10 +1032,10 @@ def surface_routes(model, source, listen, power)
 end
 
 @doc """
-desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there. The actions of `power` are on every one of them, each for the callers it names; without a `power` nothing can be changed. `callers` stands in for those of `power`, as a function when they may change while it runs.
+desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there. The actions of `power` are on every one of them, each for the callers it names; without a `power` nothing can be changed. `callers` stands in for those of `power`, as a function when they may change while it runs. `most` is how many questions one GraphQL request may hold.
 """
-def desk(model, source, token, surfaces, listen?, power?, callers?)
-  known = surface_routes(model, source, listen, power)
+def desk(model, source, token, surfaces, listen?, power?, callers?, most?)
+  known = surface_routes(model, source, listen, power, most)
   routes = flat_map(
     filter((s) -> not member?(s, %i[data cli]), surfaces),
     fn(s)
@@ -1238,6 +1277,26 @@ test "the document says where each argument goes, what each type is, and how it 
     json_stringify(refused_as("why")),
     "#/components/schemas/Refusal"
   )
+  words = {
+    name: "x",
+    entities: {
+      run: {
+        key: :id,
+        fields: {
+          id: {type: :text, null: false},
+          phase: {type: :text, null: true, one_of: ["Ready"], says: "Where."},
+          on: {type: :bool, null: true}
+        },
+        indexes: [[:phase], [:on]]
+      }
+    }
+  }
+  q = question(words, :run, :list)
+  assert filter_schema(words, q, "phase") ==
+    {type: "string", enum: ["Ready"], description: "Where."}
+  assert filter_schema(words, q, "on") == {type: "boolean"}
+  assert filter_schema(words, q, "limit")[:default] == 50
+  assert filter_schema(words, q, "id") == {type: "string"}
   assert field_schema(:timestamp)[:format] == "date-time"
   assert field_schema(:int) == {type: "integer"}
   assert field_schema(:bool) == {type: "boolean"}
@@ -1620,6 +1679,12 @@ test "one request asks only so many questions, wherever they stand in it"
   assert status("{ ...F } fragment F on Query { #{runs(most_asked + 1)} }") ==
     400
   assert status("{ ... on Query { #{runs(most_asked + 1)} } }") == 400
+  few = desk(shop, shelf, token, [:graphql], nil, nil, nil, 2)
+  told = fn(n)
+    text = json_stringify({query: "{ #{runs(n)} }"})
+    sent_by(few, token, "POST", "/graphql", text)[:status]
+  end
+  assert [told(2), told(3)] == [200, 400]
   assert asks_of(shop, "{ runs { orders { run { id } } } }") ==
     %w[runs orders run]
   assert asks_of(shop, "{") == []

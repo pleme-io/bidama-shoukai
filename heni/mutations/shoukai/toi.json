@@ -28,5 +28,11 @@
     "file": "toi.b",
     "find": "given.nil?\n    50",
     "replace": "given.nil?\n    500"
+  },
+  {
+    "name": "a word that does not exist is asked for",
+    "file": "toi.b",
+    "find": "        if not words.nil? and not member?(to_s(v), words)\n",
+    "replace": "        if false\n"
   }
 ]

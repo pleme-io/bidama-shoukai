@@ -6,7 +6,7 @@ shoukai/kubernetes — a source over a cluster's API: each entity of a model is 
 
 use("junjo", [:sort])
 use("kyohi", [:raised])
-use("retsu", %i[first is_empty size])
+use("retsu", %i[first flat_map is_empty size])
 use("shisutemu", %i[status_of stderr_of stdout_of])
 use("shoukai/toi", %i[asked columns question])
 
@@ -52,19 +52,47 @@ def at(object, path)
   end
 end
 
+@doc """
+object_id: one object's id under its shape: a kind that is in no namespace goes by its name alone.
+"""
+def object_id(shape, object)
+  name = at(object, %w[metadata name])
+  if shape[:wide] == true
+    name
+  else
+    id_of(at(object, %w[metadata namespace]), name)
+  end
+end
+
+@doc """
+place_of: where an id leads under its shape: the namespace, nil for a kind that is in none, and the name.
+
+    place_of({wide: true}, "a.b") #=> [nil, "a.b"]
+    place_of({}, "ns.a") #=> ["ns", "a"]
+    raised(() -> place_of({wide: true}, "a/b")) #=> :bad_request
+"""
+def place_of(shape, id)
+  if shape[:wide] == true
+    [nil, parted("x.#{id}")[1]]
+  else
+    parted(id)
+  end
+end
+
+def object_path(shape, place)
+  if place[0].nil?
+    "#{shape[:api]}/#{shape[:plural]}/#{place[1]}"
+  else
+    "#{shape[:api]}/namespaces/#{place[0]}/#{shape[:plural]}/#{place[1]}"
+  end
+end
+
 def row_of(shape, names, object)
   reduce(
     fn(acc, c)
       name = first(c)
       if name == "id"
-        assoc(
-          acc,
-          "id",
-          id_of(
-            at(object, %w[metadata namespace]),
-            at(object, %w[metadata name])
-          )
-        )
+        assoc(acc, "id", object_id(shape, object))
       else
         path = get(shape[:columns], name)
         if path.nil?
@@ -95,7 +123,7 @@ def pages(read, path, next, acc)
 end
 
 def list_path(shape)
-  if shape[:namespace].nil?
+  if shape[:namespace].nil? or shape[:wide] == true
     "#{shape[:api]}/#{shape[:plural]}"
   else
     "#{shape[:api]}/namespaces/#{shape[:namespace]}/#{shape[:plural]}"
@@ -120,6 +148,12 @@ def kept?(row, known)
   )
 end
 
+def outside?(shape, place)
+  not place[0].nil? and
+    not shape[:namespace].nil? and
+    shape[:namespace] != place[0]
+end
+
 def text_before?(a, b)
   a != b and first(sort([a, b])) == a
 end
@@ -135,13 +169,11 @@ def source(model, shapes, read)
     end
     names = columns(model, q[:entity])
     if q[:verb] == :get
-      place = parted(known["id"])
-      if not shape[:namespace].nil? and shape[:namespace] != place[0]
+      place = place_of(shape, known["id"])
+      if outside?(shape, place)
         []
       else
-        found = read(
-          "#{shape[:api]}/namespaces/#{place[0]}/#{shape[:plural]}/#{place[1]}"
-        )
+        found = read(object_path(shape, place))
         if found.nil?
           []
         else
@@ -194,14 +226,12 @@ def doer(shapes, changes, read, write)
     if shape.nil? or change.nil?
       raise(:refused, "the cluster has no way to do #{deed[:name]}")
     end
-    place = parted_or_refused(known["id"])
-    if not shape[:namespace].nil? and shape[:namespace] != place[0]
+    place = placed_or_refused(shape, known["id"])
+    if outside?(shape, place)
       raise(:not_found, "there is no such object")
     end
     found = begin
-      read(
-        "#{shape[:api]}/namespaces/#{place[0]}/#{shape[:plural]}/#{place[1]}"
-      )
+      read(object_path(shape, place))
     rescue _e
       raise(:refused, "the cluster did not answer, and nothing was changed")
     end
@@ -212,8 +242,8 @@ def doer(shapes, changes, read, write)
   end
 end
 
-def parted_or_refused(id)
-  parted(id)
+def placed_or_refused(shape, id)
+  place_of(shape, id)
 rescue e
   raise(:refused, e.message)
 end
@@ -266,6 +296,243 @@ def change_said(status, err)
   else
     raise(:unreachable, "the cluster did not say it was changed")
   end
+end
+
+@doc """
+mounted: the file in which Kubernetes keeps the token of a pod.
+
+    ends_with?(mounted, "/token") #=> true
+"""
+def mounted()
+  "/var/run/secrets/kubernetes.io/serviceaccount/token"
+end
+
+@doc """
+inside: how a pod asks the API of its own cluster, at `cluster`: `ask` takes a method, a path, the content type and the body, and answers status and body. The token is read from `token_file` again each time, since a cluster replaces it; the authority to trust is the one `BLUE_TLS_ROOTS` names. `wait_ms` bounds each call.
+"""
+def inside(cluster, token_file, wait_ms)
+  fn(method, path, type, body)
+    out = http_request(
+      method,
+      "#{cluster}#{path}",
+      {
+        "Authorization" => "Bearer #{trim(read_file(token_file))}",
+        "Accept" => "application/json",
+        "Content-Type" => type
+      },
+      body,
+      wait_ms
+    )
+    [out[:status], out[:body]]
+  end
+end
+
+@doc """
+asking: a `read` over `ask`, as `inside` makes it. An object that is not there is nil, and any other answer than the object raises.
+"""
+def asking(ask)
+  fn(path)
+    out = ask("GET", path, "application/json", nil)
+    if out[0] == 200
+      json_read(out[1])
+    elsif out[0] == 404
+      nil
+    else
+      raise(:unreachable, "the cluster answered #{to_s(out[0])}")
+    end
+  end
+end
+
+@doc """
+patching: a `write` over `ask`, as `inside` makes it: one JSON patch to one object. An object that is not there is `:not_found`, and one that is another now than what the patch holds is `:refused`; both changed nothing. After anything else nobody knows, which raises `:unreachable`.
+"""
+def patching(ask)
+  fn(kind, namespace, name, change)
+    words = split(kind, ".")
+    part = if change[:part].nil?
+      ""
+    else
+      "/#{change[:part]}"
+    end
+    out = ask(
+      "PATCH",
+      "/apis/#{join(drop(2, words), ".")}/#{words[1]}/namespaces/#{namespace}/#{words[0]}/#{name}#{part}",
+      "application/json-patch+json",
+      json_stringify(change[:ops])
+    )
+    if out[0] == 200
+      :changed
+    elsif out[0] == 404
+      raise(:not_found, "there is no such object")
+    elsif member?(out[0], [400, 403, 409, 422])
+      raise(:refused, "the cluster refused it, and nothing was changed")
+    else
+      raise(:unreachable, "the cluster did not say it was changed")
+    end
+  end
+end
+
+def types()
+  {"text" => :text, "timestamp" => :timestamp, "bool" => :bool, "int" => :int}
+end
+
+def field_in(entity, name, field)
+  type = get(types, field["type"])
+  if type.nil?
+    raise(:bad_contract, "#{entity}.#{name} has a type nobody here knows")
+  end
+  {type:, null: true, one_of: field["one_of"] or [], says: field["says"] or ""}
+end
+
+def entity_in(name, e)
+  fields = map_entries(e["fields"])
+  if not e["fields"]["id"].nil?
+    raise(:bad_contract, "#{name}.id is the id of the object")
+  end
+  {
+    key: "id",
+    many: e["many"],
+    fields: reduce(
+      (acc, f) -> assoc(acc, f[0], field_in(name, f[0], f[1])),
+      {"id" => {type: :text, null: false}},
+      fields
+    ),
+    indexes: map((f) -> [f[0]], filter((f) -> f[1]["filter"] == true, fields))
+  }
+end
+
+@doc """
+contract: what an operator's contract says, for the kinds that are named in `only`: `model` for a desk, `shapes` for a source, and `actions` as the contract has them. A contract is generated beside the operator's own types, so nothing of a kind is written here: its entities with their fields, paths and words, and its actions with what refuses them and the one patch they make. `namespace` keeps every kind that has one to it, nil for all.
+
+    raised(() -> contract({"entities" => {}}, ["x"], nil)) #=> :bad_contract
+"""
+def contract(said, only, namespace)
+  lost = filter((n) -> get(said["entities"], n).nil?, only)
+  if not is_empty(lost)
+    raise(:bad_contract, "the contract has no #{join(lost, ", ")}")
+  end
+  {
+    model: {
+      name: said["name"],
+      version: said["version"],
+      entities: reduce(
+        (acc, n) -> assoc(acc, n, entity_in(n, get(said["entities"], n))),
+        {},
+        only
+      )
+    },
+    shapes: reduce(
+      (acc, n) -> assoc(acc, n, shape_in(get(said["entities"], n), namespace)),
+      {},
+      only
+    ),
+    actions: filter((a) -> member?(a["entity"], only), said["actions"] or [])
+  }
+end
+
+def shape_in(e, namespace)
+  {
+    api: e["api"],
+    plural: e["plural"],
+    namespace:,
+    wide: e["namespaced"] == false,
+    columns: reduce(
+      (acc, f) -> assoc(acc, f[0], f[1]["path"]),
+      {},
+      map_entries(e["fields"])
+    )
+  }
+end
+
+def declared_elsewhere?(object, labels)
+  carried = at(object, %w[metadata labels]) or {}
+  not is_empty(filter((l) -> not get(carried, l).nil?, labels)) or
+    not is_empty(at(object, %w[metadata ownerReferences]) or [])
+end
+
+def holds?(when_, object, known, labels)
+  if when_ == "declared_elsewhere"
+    declared_elsewhere?(object, labels)
+  else
+    e = first(map_entries(when_))
+    if e[0] == "absent"
+      at(object, e[1]).nil?
+    elsif e[0] == "is"
+      at(object, e[1][0]) == e[1][1]
+    elsif e[0] == "is_not"
+      at(object, e[1][0]) != e[1][1]
+    elsif e[0] == "differs_from_arg"
+      at(object, e[1][0]) != get(known, e[1][1])
+    else
+      raise(:bad_contract, "nobody here knows what #{e[0]} means")
+    end
+  end
+end
+
+def pointer(path)
+  join(map((p) -> "/#{replace(replace(p, "~", "~0"), "/", "~1")}", path), "")
+end
+
+@doc """
+held_to: the tests a patch carries, so that it changes only what was looked at: each field that an argument had to equal.
+"""
+def held_to(action, object)
+  flat_map(
+    action["refuses"] or [],
+    fn(r)
+      path = if r["when"] == "declared_elsewhere"
+        nil
+      else
+        first(r["when"]["differs_from_arg"] or [nil])
+      end
+      if path.nil?
+        []
+      else
+        [{op: "test", path: pointer(path), value: at(object, path)}]
+      end
+    end
+  )
+end
+
+def written(action, object, known, mark)
+  e = first(map_entries(action["writes"]))
+  if e[0] == "arg"
+    {op: "add", path: pointer(e[1][0]), value: get(known, e[1][1])}
+  elsif e[0] == "value"
+    {op: "add", path: pointer(e[1][0]), value: e[1][1]}
+  elsif e[0] == "mark" and at(object, %w[metadata annotations]).nil?
+    {op: "add", path: "/metadata/annotations", value: {e[1] => mark}}
+  elsif e[0] == "mark"
+    {op: "add", path: pointer(["metadata", "annotations", e[1]]), value: mark}
+  else
+    raise(:bad_contract, "nobody here knows how to write #{e[0]}")
+  end
+end
+
+@doc """
+contract_changes: how a `doer` does each action of a contract: what refuses it is asked in order, and then it is one patch, held to what was looked at. `labels` are those of an object that something else keeps as a file, and `clock` makes the marks differ.
+"""
+def contract_changes(actions, labels, clock)
+  reduce(
+    fn(acc, a)
+      change = fn(object, known, caller)
+        no = first(
+          filter((r) -> holds?(r["when"], object, known, labels), a["refuses"])
+        )
+        if not no.nil?
+          raise(:refused, no["says"])
+        end
+        mark = "#{clock()} #{caller}"
+        {
+          ops: append(held_to(a, object), [written(a, object, known, mark)]),
+          part: a["part"]
+        }
+      end
+      assoc(acc, "#{a["entity"]}_#{a["name"]}", change)
+    end,
+    {},
+    actions
+  )
 end
 
 def model()
@@ -401,6 +668,64 @@ test "a change that cannot be made is refused before anything is written"
   assert why(() -> try_pause(nil, "a.three.x", cluster, {})) == :refused
 end
 
+test "a pod reads its cluster page by page, and tells no object from no answer"
+  page = (n) -> json_stringify(cluster("/apis/x.io/v1/templates?limit=500#{n}"))
+  pod = fn(method, path, type, body)
+    assert [method, type, body] == ["GET", "application/json", nil]
+    if path == "/apis/x.io/v1/templates?limit=500"
+      [200, page("")]
+    elsif path == "/apis/x.io/v1/templates?limit=500&continue=c2"
+      [200, page("&continue=c2")]
+    else
+      [404, "{}"]
+    end
+  end
+  q = question(model, :template, :list)
+  s = source(model, shapes(nil), asking(pod))
+  assert map((r) -> r["id"], s(q, asked(q, {}))) == %w[b.two a.three.x a.one]
+  assert asking(pod)("/none").nil?
+  map(
+    fn(status)
+      assert raised(() -> asking((_m, _p, _t, _b) -> [status, "{}"])("/x")) ==
+        :unreachable
+    end,
+    [401, 403, 500, 301]
+  )
+end
+
+test "a pod changes one object by one patch, and says when nothing was changed"
+  seen = (m, p, t, b) -> raise(:seen, json_stringify([m, p, t, b]))
+  change = {ops: [{op: "test", path: "/a", value: "b"}], part: "status"}
+  said = begin
+    patching(seen)("templates.v1.x.io", "a", "b.c", change)
+  rescue e
+    json_read(e.message)
+  end
+  assert said ==
+    [
+      "PATCH",
+      "/apis/x.io/v1/namespaces/a/templates/b.c/status",
+      "application/json-patch+json",
+      "[{\"op\":\"test\",\"path\":\"/a\",\"value\":\"b\"}]"
+    ]
+  after = fn(status)
+    answer = (_m, _p, _t, _b) -> [status, ""]
+    raised(() -> patching(answer)("t.v1.x.io", "a", "b", {ops: [], part: nil}))
+  end
+  assert after(200).nil?
+  assert after(404) == :not_found
+  assert map(after, [400, 403, 409, 422]) == map((_s) -> :refused, range(0, 4))
+  assert map(after, [500, 502, 401]) == map((_s) -> :unreachable, range(0, 3))
+end
+
+test "outside a cluster there is nothing to ask", {
+  kind: :integration,
+  allow: %i[filesystem network]
+}
+  ask = inside("https://127.0.0.1:1", mounted, 1000)
+  assert not raised(() -> ask("GET", "/version", "application/json", nil)).nil?
+end
+
 test "what kubectl says is an object, no object, or no answer"
   gone = "Error from server (NotFound): templates \"x\" not found"
   assert object_said(0, "{\"a\": 1}", "") == {"a" => 1}
@@ -439,4 +764,169 @@ end
 
 test "id_of"
   assert id_of("ns", "a.b") == "ns.a.b"
+end
+
+def spoken()
+  {
+    "name" => "x",
+    "version" => 1,
+    "entities" => {
+      "run" => {
+        "api" => "/apis/x.io/v1",
+        "plural" => "runs",
+        "many" => "runs",
+        "namespaced" => true,
+        "fields" => {
+          "phase" => {
+            "type" => "text",
+            "path" => %w[status phase],
+            "one_of" => ["Ready"],
+            "says" => "Where it stands.",
+            "filter" => true
+          },
+          "tries" => {
+            "type" => "int",
+            "path" => %w[status tries],
+            "filter" => false
+          }
+        }
+      },
+      "policy" => {
+        "api" => "/apis/x.io/v1",
+        "plural" => "policies",
+        "many" => "policies",
+        "namespaced" => false,
+        "fields" => {
+          "on" => {"type" => "bool", "path" => %w[spec on], "filter" => true}
+        }
+      }
+    },
+    "actions" => [
+      {
+        "name" => "approve",
+        "entity" => "run",
+        "refuses" => [
+          {"when" => {"absent" => %w[status waits]}, "says" => "none waits"},
+          {
+            "when" => {"differs_from_arg" => [%w[status waits], "hash"]},
+            "says" => "another waits"
+          }
+        ],
+        "part" => "status",
+        "writes" => {"arg" => [%w[status ok], "hash"]}
+      },
+      {
+        "name" => "pause",
+        "entity" => "run",
+        "refuses" => [
+          {"when" => "declared_elsewhere", "says" => "kept elsewhere"},
+          {"when" => {"is" => [%w[spec off], true]}, "says" => "it is so"}
+        ],
+        "writes" => {"value" => [%w[spec off], true]}
+      },
+      {
+        "name" => "resume",
+        "entity" => "run",
+        "refuses" => [
+          {"when" => {"is_not" => [%w[spec off], true]}, "says" => "it is so"}
+        ],
+        "writes" => {"value" => [%w[spec off], false]}
+      },
+      {
+        "name" => "retry",
+        "entity" => "run",
+        "refuses" => [],
+        "writes" => {"mark" => "x.io/a~b"}
+      }
+    ]
+  }
+end
+
+test "a contract is a model, its shapes and its actions, for the kinds that are named"
+  c = contract(spoken, %w[run policy], "ns")
+  run = c[:model][:entities]["run"]
+  assert run[:fields]["phase"] ==
+    {type: :text, null: true, one_of: ["Ready"], says: "Where it stands."}
+  assert run[:fields]["id"] == {type: :text, null: false}
+  assert run[:indexes] == [["phase"]]
+  shape = c[:shapes]["run"]
+  assert [shape[:namespace], shape[:wide], shape[:columns]["tries"]] ==
+    ["ns", false, %w[status tries]]
+  assert size(c[:actions]) == 4
+  assert contract(spoken, ["policy"], nil)[:actions] == []
+  odd = fn(type)
+    {"entities" => {"a" => {"fields" => {"f" => {"type" => type}}}}}
+  end
+  assert raised(() -> contract(odd("money"), ["a"], nil)) == :bad_contract
+  taken = {"entities" => {"a" => {"fields" => {"id" => {"type" => "text"}}}}}
+  assert raised(() -> contract(taken, ["a"], nil)) == :bad_contract
+end
+
+test "a kind that is in no namespace is read by its name, and is not kept to one"
+  c = contract(spoken, ["policy"], "ns")
+  object = {"metadata" => {"name" => "all"}, "spec" => {"on" => true}}
+  read = fn(path)
+    if path == "/apis/x.io/v1/policies/all"
+      object
+    elsif path == "/apis/x.io/v1/policies?limit=500"
+      {"items" => [object]}
+    end
+  end
+  ask = source(c[:model], c[:shapes], read)
+  row = {"id" => "all", "on" => true}
+  assert ask(question(c[:model], "policy", :get), {"id" => "all"}) == [row]
+  q = question(c[:model], "policy", :list)
+  assert ask(q, asked(q, {})) == [row]
+end
+
+test "an action of a contract is refused in order, and is one patch held to what was seen"
+  c = contract(spoken, ["run"], nil)
+  how = contract_changes(c[:actions], ["kept-by"], () -> 7)
+  does = (name, object, known) -> get(how, "run_#{name}")(object, known, "ana")
+  why = fn(name, object, known)
+    begin
+      does(name, object, known)
+      nil
+    rescue e
+      e.message
+    end
+  end
+  waits = {"status" => {"waits" => "h1"}}
+  assert why("approve", {}, {"hash" => "h1"}) == "none waits"
+  assert why("approve", waits, {"hash" => "h0"}) == "another waits"
+  assert does("approve", waits, {"hash" => "h1"}) ==
+    {
+      ops: [
+        {op: "test", path: "/status/waits", value: "h1"},
+        {op: "add", path: "/status/ok", value: "h1"}
+      ],
+      part: "status"
+    }
+  assert does("pause", {}, {})[:ops] ==
+    [{op: "add", path: "/spec/off", value: true}]
+  assert why("pause", {"spec" => {"off" => true}}, {}) == "it is so"
+  assert why("resume", {}, {}) == "it is so"
+  filed = {"metadata" => {"labels" => {"kept-by" => "x"}}}
+  owned = {"metadata" => {"ownerReferences" => [{"kind" => "Y"}]}}
+  assert [why("pause", filed, {}), why("pause", owned, {})] ==
+    ["kept elsewhere", "kept elsewhere"]
+  assert does("retry", {}, {})[:ops][0][:value] == {"x.io/a~b" => "7 ana"}
+  marked = {"metadata" => {"annotations" => {"z" => "1"}}}
+  assert does("retry", marked, {})[:ops] ==
+    [{op: "add", path: "/metadata/annotations/x.io~1a~0b", value: "7 ana"}]
+end
+
+test "what a contract says and nobody here knows is refused, never skipped"
+  with = fn(refuses, writes)
+    a = {
+      "name" => "a",
+      "entity" => "run",
+      "refuses" => refuses,
+      "writes" => writes
+    }
+    raised(() -> contract_changes([a], [], () -> 1)["run_a"]({}, {}, "ana"))
+  end
+  odd = [{"when" => {"older_than" => ["x"]}, "says" => "no"}]
+  assert with(odd, {"value" => [["spec"], true]}) == :bad_contract
+  assert with([], {"remove" => ["spec"]}) == :bad_contract
 end
