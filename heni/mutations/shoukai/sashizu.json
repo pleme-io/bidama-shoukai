@@ -1,0 +1,50 @@
+[
+  {
+    "name": "anyone may act",
+    "file": "sashizu.b",
+    "find": "if caller.nil? or not member?(caller, deed[:callers])",
+    "replace": "if false"
+  },
+  {
+    "name": "every declared action is served",
+    "file": "sashizu.b",
+    "find": "  filter((d) -> member?(d[:name], on), all)",
+    "replace": "  all"
+  },
+  {
+    "name": "an action nobody declared is ignored",
+    "file": "sashizu.b",
+    "find": "  if not is_empty(unknown)",
+    "replace": "  if false"
+  },
+  {
+    "name": "a strange argument is dropped",
+    "file": "sashizu.b",
+    "find": "  if not is_empty(strange)",
+    "replace": "  if false"
+  },
+  {
+    "name": "a missing argument is let through",
+    "file": "sashizu.b",
+    "find": "if not string?(v) or v == \"\"",
+    "replace": "if false"
+  },
+  {
+    "name": "an unsure failure is told as refused",
+    "file": "sashizu.b",
+    "find": "member?(e.kind, %i[refused not_found])",
+    "replace": "true"
+  },
+  {
+    "name": "a caller without a token is accepted",
+    "file": "sashizu.b",
+    "find": "  if not is_empty(lost)",
+    "replace": "  if false"
+  },
+  {
+    "name": "two callers share a token",
+    "file": "sashizu.b",
+    "find": "size(distinct(tokens)) != size(tokens)",
+    "replace": "false"
+  }
+]

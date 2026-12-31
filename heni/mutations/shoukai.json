@@ -70,5 +70,29 @@
     "file": "shoukai.b",
     "find": "    {type: \"string\", format: \"decimal\"}",
     "replace": "    {type: \"number\"}"
+  },
+  {
+    "name": "the token that asks may act as someone",
+    "file": "shoukai.b",
+    "find": "handler(assoc(req, :caller, nil))",
+    "replace": "handler(req)"
+  },
+  {
+    "name": "MCP shows every action to everyone",
+    "file": "shoukai.b",
+    "find": "(d) -> member?(caller, d[:callers])",
+    "replace": "(_d) -> true"
+  },
+  {
+    "name": "an action takes a query",
+    "file": "shoukai.b",
+    "find": "  if not is_empty(map_entries(eigyou::kyuuji::query_params(req) or {}))",
+    "replace": "  if false"
+  },
+  {
+    "name": "the body can name another id",
+    "file": "shoukai.b",
+    "find": "if not map?(body) or has?(body, \"id\")",
+    "replace": "if not map?(body)"
   }
 ]

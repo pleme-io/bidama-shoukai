@@ -78,13 +78,20 @@ reader: a `read` over a Postgres address: each question on a connection of its o
 def reader(url)
   fn(sql, params)
     c = pg_connect(url)
-    begin
-      pg_execute(c, "SET default_transaction_read_only = on")
-      pg_query(c, sql, params)[:rows]
-    ensure
-      pg_close(c)
-    end
+    ended(
+      () -> pg_close(c),
+      fn()
+        pg_execute(c, "SET default_transaction_read_only = on")
+        pg_query(c, sql, params)[:rows]
+      end
+    )
   end
+end
+
+def ended(close, work)
+  work()
+ensure
+  close()
 end
 
 def shop()
@@ -135,6 +142,13 @@ test "the source hands the statement to its reader"
   out = echo(many, asked(many, {"day" => "d"}))
   assert out[0]["n"] == 1
   assert contains?(out[0]["sql"], "\"day\" = $1")
+end
+
+test "a connection is closed after its answer and after its failure"
+  close = () -> raise(:closed, "closed")
+  assert raised(() -> ended(close, () -> 1)) == :closed
+  assert raised(() -> ended(close, () -> raise(:net, "x"))) == :closed
+  assert ended(() -> nil, () -> 7) == 7
 end
 
 test "a ledger that cannot be reached raises, and never answers empty", {

@@ -42,6 +42,22 @@ def promises()
     {
       name: "a ledger that cannot be reached raises, and never answers empty",
       says: "a database that is away is an error, never an empty list"
+    },
+    {
+      name: "a write is asked only through an action the model declares, by a caller it names",
+      says: "a model may declare what can be changed and by whom, and nothing else can be changed"
+    },
+    {
+      name: "an action that is not switched on is not on any surface",
+      says: "every action is off until the service that serves it switches it on"
+    },
+    {
+      name: "a failure that may have changed something never reads as nothing done",
+      says: "a caller whose action failed is told whether nothing was changed or nobody knows"
+    },
+    {
+      name: "a name sent with a request is not believed",
+      says: "who acts is known by their token alone"
     }
   ]
 end
@@ -52,16 +68,5 @@ owed: What shoukai wants and has not built, in building order: a `name` for the 
     list?(owed) #=> true
 """
 def owed()
-  [
-    {
-      name: "a write is asked only through an action the model declares, by a caller it names",
-      says: "a model may declare what can be changed and by whom, and nothing else can be changed",
-      after: []
-    },
-    {
-      name: "an action that is not switched on is not on any surface",
-      says: "every action is off until the service that serves it switches it on",
-      after: ["a write is asked only through an action the model declares, by a caller it names"]
-    }
-  ]
+  []
 end

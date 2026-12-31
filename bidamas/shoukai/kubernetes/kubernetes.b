@@ -1,5 +1,5 @@
 @moduledoc """
-shoukai/kubernetes — a source over a cluster's API: each entity of a model is one kind of object, and each of its columns is a path into that object. It only ever reads.
+shoukai/kubernetes — a source over a cluster's API: each entity of a model is one kind of object, and each of its columns is a path into that object. A source only reads; `doer` changes one object, for an action that is declared and switched on.
 
     id_of("default", "web.v2") #=> "default.web.v2"
 """
@@ -170,13 +170,101 @@ def kubectl(flags)
     cap = exec_capture(
       *append(append(["kubectl"], flags), ["get", "--raw", path])
     )
-    if status_of(cap) == 0
-      json_read(stdout_of(cap))
-    elsif contains?(stderr_of(cap), "(NotFound)")
-      nil
-    else
-      raise(:unreachable, "the cluster did not answer")
+    object_said(status_of(cap), stdout_of(cap), stderr_of(cap))
+  end
+end
+
+def object_said(status, out, err)
+  if status == 0
+    json_read(out)
+  elsif contains?(err, "(NotFound)")
+    nil
+  else
+    raise(:unreachable, "the cluster did not answer")
+  end
+end
+
+@doc """
+doer: how a cluster does the actions of a model. `changes` holds, for each action by name, a function from the object as it is, the checked arguments and the caller's name to `{ops:, part:}`: a JSON patch, and the subresource it goes to or nil. It raises `:refused` when the object is not ready for it. An op `test` in the patch holds what was seen to what is there when it is written. `write` takes the kind, the namespace, the name and that change.
+"""
+def doer(shapes, changes, read, write)
+  fn(deed, known, caller)
+    shape = get(shapes, deed[:entity])
+    change = get(changes, deed[:name])
+    if shape.nil? or change.nil?
+      raise(:refused, "the cluster has no way to do #{deed[:name]}")
     end
+    place = parted_or_refused(known["id"])
+    if not shape[:namespace].nil? and shape[:namespace] != place[0]
+      raise(:not_found, "there is no such object")
+    end
+    found = begin
+      read(
+        "#{shape[:api]}/namespaces/#{place[0]}/#{shape[:plural]}/#{place[1]}"
+      )
+    rescue _e
+      raise(:refused, "the cluster did not answer, and nothing was changed")
+    end
+    if found.nil?
+      raise(:not_found, "there is no such object")
+    end
+    write(kind_of(shape), place[0], place[1], change(found, known, caller))
+  end
+end
+
+def parted_or_refused(id)
+  parted(id)
+rescue e
+  raise(:refused, e.message)
+end
+
+@doc """
+kind_of: a shape's kind as `kubectl` names it in full: the plural, the version and the group.
+
+    kind_of({api: "/apis/x.io/v1", plural: "templates"}) #=> "templates.v1.x.io"
+"""
+def kind_of(shape)
+  words = split(shape[:api], "/")
+  "#{shape[:plural]}.#{words[3]}.#{words[2]}"
+end
+
+@doc """
+patch_words: a change as the words after `kubectl`.
+
+    patch_words("k.v1.x.io", "a", "b", {ops: [], part: nil}) #=> ["patch", "k.v1.x.io/b", "--namespace=a", "--type=json", "--patch=[]"]
+"""
+def patch_words(kind, namespace, name, change)
+  part = if change[:part].nil?
+    []
+  else
+    ["--subresource=#{change[:part]}"]
+  end
+  append(
+    ["patch", "#{kind}/#{name}", "--namespace=#{namespace}", "--type=json"],
+    part,
+    ["--patch=#{json_stringify(change[:ops])}"]
+  )
+end
+
+@doc """
+kubectl_patch: a `write` through `kubectl patch`, with whatever login that command has. An object that went away is `:not_found`; after any other failure it raises `:unreachable`, since the change may have been made.
+"""
+def kubectl_patch(flags)
+  fn(kind, namespace, name, change)
+    cap = exec_capture(
+      *append(["kubectl"], flags, patch_words(kind, namespace, name, change))
+    )
+    change_said(status_of(cap), stderr_of(cap))
+  end
+end
+
+def change_said(status, err)
+  if status == 0
+    :changed
+  elsif contains?(err, "(NotFound)")
+    raise(:not_found, "there is no such object")
+  else
+    raise(:unreachable, "the cluster did not say it was changed")
   end
 end
 
@@ -270,10 +358,85 @@ test "a column with no path and an entity with no shape are refused, not left em
   assert raised(() -> source(model, {}, cluster)(q, asked(q, {}))) == :unmapped
 end
 
+def pausing(object, _known, caller)
+  if at(object, %w[status phase]) != "Ready"
+    raise(:refused, "it is not ready")
+  end
+  {
+    ops: [
+      {op: "test", path: "/status/phase", value: "Ready"},
+      {op: "add", path: "/spec/suspend", value: true},
+      {op: "add", path: "/metadata/annotations/by", value: caller}
+    ],
+    part: nil
+  }
+end
+
+def try_pause(namespace, id, read, changes?)
+  d = {name: "template_pause", entity: :template}
+  does = doer(
+    shapes(namespace),
+    changes or {"template_pause" => pausing},
+    read,
+    (kind, ns, name, change) -> [kind, ns, name, change[:ops][2][:value]]
+  )
+  does(d, {"id" => id}, "ana")
+end
+
+test "a change goes to the one object it is for, with what was seen held in it"
+  assert try_pause(nil, "a.three.x", cluster) ==
+    %w[templates.v1.x.io a three.x ana]
+  words = patch_words("k", "a", "b", {ops: [], part: "status"})
+  assert member?("--subresource=status", words)
+end
+
+test "a change that cannot be made is refused before anything is written"
+  why = (f) -> raised(f)
+  assert why(() -> try_pause(nil, "a.gone", cluster)) == :not_found
+  assert why(() -> try_pause("b", "a.three.x", cluster)) == :not_found
+  assert why(() -> try_pause(nil, "a.b/c", cluster)) == :refused
+  assert why(() -> try_pause(nil, "a.x", (_p) -> raise(:net, "x"))) == :refused
+  assert why(() -> try_pause(nil, "a.x", (_p) -> object("a", "x", "Failed"))) ==
+    :refused
+  assert why(() -> try_pause(nil, "a.three.x", cluster, {})) == :refused
+end
+
+test "what kubectl says is an object, no object, or no answer"
+  gone = "Error from server (NotFound): templates \"x\" not found"
+  assert object_said(0, "{\"a\": 1}", "") == {"a" => 1}
+  assert object_said(1, "", gone).nil?
+  assert raised(() -> object_said(1, "", "refused")) == :unreachable
+  assert change_said(0, "") == :changed
+  assert raised(() -> change_said(1, gone)) == :not_found
+  assert raised(() -> change_said(1, "timeout")) == :unreachable
+end
+
+test "a write whose answer is lost is never told as not done", {
+  kind: :integration,
+  allow: %i[network process]
+}
+  write = kubectl_patch(%w[--kubeconfig /nonexistent])
+  assert raised(() -> write("k.v1.x.io", "a", "b", {ops: [], part: nil})) !=
+    :refused
+end
+
 test "a cluster that cannot be reached raises, and never answers empty", {
   kind: :integration,
   allow: %i[network process]
 }
   read = kubectl(%w[--kubeconfig /nonexistent])
   assert raised(() -> read("/version")) != nil
+end
+
+test "kind_of"
+  assert kind_of({api: "/apis/x.io/v1", plural: "templates"}) ==
+    "templates.v1.x.io"
+end
+
+test "at"
+  assert at({"a" => {"b" => 1}}, %w[a b]) == 1
+end
+
+test "id_of"
+  assert id_of("ns", "a.b") == "ns.a.b"
 end

@@ -81,7 +81,7 @@ def limit_of(given)
   elsif integer?(given)
     given
   else
-    to_int(given) rescue nil
+    to_int(given)
   end
   if n.nil? or n < 1 or n > most
     raise(:bad_request, "limit is a whole number from 1 to #{most}")
@@ -168,5 +168,7 @@ test "a question's arguments are checked before any source sees them"
   assert raised(() -> asked(q, {"limit" => 501})) == :bad_request
   assert raised(() -> asked(q, {"limit" => 0})) == :bad_request
   assert raised(() -> asked(q, {"evil" => "1"})) == :bad_request
-  assert raised(() -> asked(question(shop, :run, :get), {})) == :bad_request
+  one = question(shop, :run, :get)
+  assert raised(() -> asked(one, {})) == :bad_request
+  assert asked(one, {"id" => 7}) == {"id" => "7"}
 end

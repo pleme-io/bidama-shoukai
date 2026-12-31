@@ -14,8 +14,8 @@
   {
     "name": "another namespace is answered",
     "file": "kubernetes.b",
-    "find": "if not shape[:namespace].nil? and shape[:namespace] != place[0]",
-    "replace": "if false"
+    "find": "if not shape[:namespace].nil? and shape[:namespace] != place[0]\n        []",
+    "replace": "if false\n        []"
   },
   {
     "name": "a list leaves its namespace",
@@ -62,7 +62,31 @@
   {
     "name": "a cluster that is away answers nothing",
     "file": "kubernetes.b",
-    "find": "      raise(:unreachable, \"the cluster did not answer\")",
-    "replace": "      nil"
+    "find": "    raise(:unreachable, \"the cluster did not answer\")",
+    "replace": "    nil"
+  },
+  {
+    "name": "an action leaves its namespace",
+    "file": "kubernetes.b",
+    "find": "    if not shape[:namespace].nil? and shape[:namespace] != place[0]\n      raise(:not_found",
+    "replace": "    if false\n      raise(:not_found"
+  },
+  {
+    "name": "a patch forgets its subresource",
+    "file": "kubernetes.b",
+    "find": "    [\"--subresource=#{change[:part]}\"]",
+    "replace": "    []"
+  },
+  {
+    "name": "a missing object is changed",
+    "file": "kubernetes.b",
+    "find": "    if found.nil?\n      raise(:not_found",
+    "replace": "    if false\n      raise(:not_found"
+  },
+  {
+    "name": "a change nobody heard of reads as done",
+    "file": "kubernetes.b",
+    "find": "    raise(:unreachable, \"the cluster did not say it was changed\")",
+    "replace": "    :changed"
   }
 ]

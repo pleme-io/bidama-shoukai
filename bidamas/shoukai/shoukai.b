@@ -7,7 +7,8 @@ MCP tools, the command line and the OpenAPI document are those questions, and
 `answer` is the one function behind them all. A new entity or field in the
 model is on every surface with no code here. A source answers the
 questions: `shoukai/postgres` asks tables and `shoukai/kubernetes` asks a
-cluster's API. Nothing here can write.
+cluster's API. Nothing can be changed but through an action declared beside
+the model in `shoukai/sashizu` and switched on; with none there is no way to write.
 
     map((q) -> q[:name], inquiries({entities: {run: {key: :id, fields: {id: {type: :text}}}}})) #=> ["run_get", "run_list"]
 """
@@ -18,6 +19,7 @@ use("jisho", [:merge])
 use("kyohi", %i[ok? raised value])
 use("moji", %i[camel_case pascal_case])
 use("retsu", %i[find_first first flat_map is_empty size])
+use("shoukai/sashizu", %i[callers_known deeds perform receipt_name])
 use("shoukai/toi", %i[asked columns inquiries most question])
 use("toriyose/outou")
 
@@ -151,12 +153,102 @@ def operation(q)
   }
 end
 
+def told_schema(deed, names)
+  {
+    type: "object",
+    additionalProperties: false,
+    required: names,
+    properties: reduce(
+      fn(acc, a)
+        about = if a == "id"
+          {}
+        else
+          {description: get(deed[:notes], a)}
+        end
+        assoc(acc, a, merge({type: "string", minLength: 1}, about))
+      end,
+      {},
+      names
+    )
+  }
+end
+
+def receipt_schema()
+  {
+    type: "object",
+    additionalProperties: false,
+    required: %w[action id by],
+    properties: {
+      action: {type: "string"},
+      id: {type: "string"},
+      by: {type: "string"}
+    }
+  }
+end
+
+def deed_operation(d)
+  {
+    operationId: d[:name],
+    summary: d[:says],
+    parameters: [
+      {name: "id", in: "path", required: true, schema: arg_schema("id")}
+    ],
+    requestBody: {
+      required: size(d[:args]) > 1,
+      content: {
+        "application/json" => {
+          schema: told_schema(d, filter((a) -> a != "id", d[:args]))
+        }
+      }
+    },
+    responses: {
+      "200" => {
+        description: "It was done.",
+        content: {
+          "application/json" => {
+            schema: {"$ref" => "#/components/schemas/#{receipt_name}"}
+          }
+        }
+      },
+      "400" => refused_as("What was said with it is not what it takes."),
+      "401" => refused_as("The token is missing or wrong."),
+      "403" => refused_as("This caller may not do it."),
+      "404" => refused_as("There is no such thing to do it to."),
+      "409" => refused_as("It cannot be done now, and nothing was changed."),
+      "503" => refused_as("It is not known whether it was done.")
+    }
+  }
+end
+
+def served_by(power)
+  if power.nil?
+    []
+  else
+    power[:deeds]
+  end
+end
+
 @doc """
-openapi: the model's REST surface as an OpenAPI 3.1 document. Every operation is a GET.
+power: what a desk can change: the actions that are switched on, as `shoukai/sashizu` checks them, the callers who have a token of their own, and `does`, which does one. With none switched on it is nil, and the desk only answers questions.
+
+    power({entities: {}}, [], [], [], nil) #=> nil
+"""
+def power(model, declared, on, callers, does)
+  served = deeds(model, declared, on)
+  if is_empty(served)
+    nil
+  else
+    {deeds: served, callers: callers_known(callers, served), does:}
+  end
+end
+
+@doc """
+openapi: the model's REST surface as an OpenAPI 3.1 document. Every question is a GET, and every action of `power` a POST.
 
     openapi({name: "x", version: 1, entities: {}}, "/api/v1")[:openapi] #=> "3.1.0"
 """
-def openapi(model, prefix)
+def openapi(model, prefix, power?)
+  served = served_by(power)
   {
     openapi: "3.1.0",
     info: {title: model[:name], version: "#{model[:version]}.0.0"},
@@ -169,7 +261,17 @@ def openapi(model, prefix)
           {get: operation(q)}
         )
       end,
-      {},
+      reduce(
+        fn(acc, d)
+          assoc(
+            acc,
+            "#{prefix}#{replace(d[:path], ":id", "{id}")}",
+            {post: deed_operation(d)}
+          )
+        end,
+        {},
+        served
+      ),
       inquiries(model)
     ),
     components: {
@@ -182,13 +284,20 @@ def openapi(model, prefix)
             object_schema(model, first(e))
           )
         end,
-        {
-          "Refusal" => {
-            type: "object",
-            required: ["refused"],
-            properties: {refused: {type: "string"}}
-          }
-        },
+        merge(
+          {
+            "Refusal" => {
+              type: "object",
+              required: ["refused"],
+              properties: {refused: {type: "string"}}
+            }
+          },
+          if is_empty(served)
+            {}
+          else
+            {receipt_name => receipt_schema}
+          end
+        ),
         map_entries(model[:entities])
       )
     }
@@ -202,6 +311,60 @@ def refusal_reply(e)
   else
     eigyou::kyuuji::json(503, {refused: "the source did not answer"})
   end
+end
+
+def deed_reply(e)
+  statuses = {
+    bad_request: 400,
+    forbidden: 403,
+    not_found: 404,
+    refused: 409,
+    unsure: 503
+  }
+  eigyou::kyuuji::json(get(statuses, e.kind), {refused: e.message})
+end
+
+def said_with(req)
+  if not is_empty(map_entries(eigyou::kyuuji::query_params(req) or {}))
+    raise(:bad_request, "an action takes a JSON body and no query")
+  end
+  raw = req[:body] or ""
+  body = if raw == ""
+    {}
+  else
+    json_read(raw) rescue nil
+  end
+  if not map?(body) or has?(body, "id")
+    raise(:bad_request, "the body is a JSON object, without the id")
+  end
+  assoc(body, "id", eigyou::kyuuji::param(req, "id"))
+end
+
+@doc """
+deed_routes: a POST route for every action that is switched on, under a prefix.
+
+    deed_routes(nil, "/api/v1") #=> []
+"""
+def deed_routes(power, prefix)
+  map(
+    fn(d)
+      eigyou::kyuuji::route(
+        "POST",
+        "#{prefix}#{d[:path]}",
+        fn(req)
+          begin
+            eigyou::kyuuji::json(
+              200,
+              perform(power[:does], d, said_with(req), req[:caller])
+            )
+          rescue e
+            deed_reply(e)
+          end
+        end
+      )
+    end,
+    served_by(power)
+  )
 end
 
 def asked_of(req, q)
@@ -418,12 +581,47 @@ def relation_resolvers(model, source)
   )
 end
 
+def deed_field(power, d)
+  toriyose::outou::field(
+    camel_case(d[:name]),
+    "#{receipt_name}!",
+    {
+      description: d[:says],
+      args: map(
+        (a) -> toriyose::outou::arg(camel_case(a), "String!"),
+        d[:args]
+      ),
+      resolve: fn(_p, a, c)
+        perform(power[:does], d, snake_args(d, a), (c or {})[:caller])
+      end
+    }
+  )
+end
+
+def deed_types(power)
+  served = served_by(power)
+  if is_empty(served)
+    []
+  else
+    [
+      toriyose::outou::object_type(
+        receipt_name,
+        map((n) -> toriyose::outou::field(n, "String!"), %w[action id by])
+      ),
+      toriyose::outou::object_type(
+        "Mutation",
+        map((d) -> deed_field(power, d), served)
+      )
+    ]
+  end
+end
+
 @doc """
-graphql: the model as a GraphQL schema whose root has a field for every question, and a subscription for every one of them that answers it again when what it is about has changed. It has no mutation.
+graphql: the model as a GraphQL schema whose root has a field for every question, and a subscription for every one of them that answers it again when what it is about has changed. It has a mutation for every action of `power`, and none without one.
 
     contains?(toriyose::outou::sdl(graphql({name: "x", entities: {run: {key: :id, fields: {id: {type: :text, null: false}}}}}, nil)), "mutation") #=> false
 """
-def graphql(model, source)
+def graphql(model, source, power?)
   derived = toriyose::outou::from_teeburu(as_text(model))
   made = toriyose::outou::from_model(derived)
   if not is_empty(derived.refusals) or not is_empty(made.refusals)
@@ -450,7 +648,13 @@ def graphql(model, source)
     relation_resolvers(model, source)
   )
   toriyose::outou::schema(
-    {types: append(toriyose::outou::with_resolvers(kept, table), [root, told])}
+    {
+      types: append(
+        toriyose::outou::with_resolvers(kept, table),
+        [root, told],
+        deed_types(power)
+      )
+    }
   )
 end
 
@@ -565,59 +769,88 @@ def tools(model)
   )
 end
 
+def deed_tools(served)
+  map(
+    fn(d)
+      eigyou::kyuuji::mcp_tool(d[:name], d[:says], told_schema(d, d[:args]))
+    end,
+    served
+  )
+end
+
 @doc """
-mcp: the MCP server that answers those tools.
+mcp: the MCP server that answers those tools, and does the actions of `power` that this caller may do. It shows no others.
 
     mcp({name: "x", version: 1, entities: {}}, nil)[:name] #=> "x"
 """
-def mcp(model, source)
+def mcp(model, source, power?, caller?)
+  mine = filter((d) -> member?(caller, d[:callers]), served_by(power))
   eigyou::kyuuji::mcp_server(
     model[:name],
     "#{model[:version]}.0.0",
-    tools(model),
+    append(tools(model), deed_tools(mine)),
     fn(name, given)
       q = find_first((x) -> x[:name] == name, inquiries(model))
-      if q.nil?
+      d = find_first((x) -> x[:name] == name, mine)
+      if not q.nil?
+        json_stringify(answer(source, q, given or {}))
+      elsif not d.nil?
+        json_stringify(perform(power[:does], d, given or {}, caller))
+      else
         raise(:bad_request, "there is no tool #{name}")
       end
-      json_stringify(answer(source, q, given or {}))
     end
   )
 end
 
 @doc """
-guarded: a handler that answers only a caller who sends `Authorization: Bearer` with the token. Anyone else is told that and nothing more.
+guarded: a handler that answers only a caller who sends `Authorization: Bearer` with the token, or with the token of one of `callers`, whose name then goes with the request as `:caller`. The first token has no name, so it can ask and never act. Anyone else is told that a token is needed and nothing more.
 """
-def guarded(token, handler)
+def guarded(token, handler, callers?)
   if size(chars(token or "")) < 20
     raise(:bad_credential, "the api's token is at least 20 characters")
   end
   want = blake3_hex("Bearer #{token}")
+  named = map(
+    (c) -> [blake3_hex("Bearer #{c[:token]}"), c[:name]],
+    callers or []
+  )
+  if member?(want, map(first, named))
+    raise(:bad_credential, "a caller has the token that only asks")
+  end
   fn(req)
     sent = blake3_hex(eigyou::kyuuji::header(req, "Authorization") or "")
+    known = find_first((n) -> n[0] == sent, named)
     if sent == want
-      handler(req)
+      handler(assoc(req, :caller, nil))
+    elsif not known.nil?
+      handler(assoc(req, :caller, known[1]))
     else
       eigyou::kyuuji::json(401, {refused: "a token is needed"})
     end
   end
 end
 
-def surface_routes(model, source, listen)
+def surface_routes(model, source, listen, power)
   prefix = "/api/v1"
   {
-    rest: () -> rest_routes(model, source, prefix),
+    rest: fn()
+      append(rest_routes(model, source, prefix), deed_routes(power, prefix))
+    end,
     spec: fn()
       [
         eigyou::kyuuji::route(
           "GET",
           "#{prefix}/openapi.json",
-          (_req) -> eigyou::kyuuji::json(200, openapi(model, prefix))
+          (_req) -> eigyou::kyuuji::json(200, openapi(model, prefix, power))
         )
       ]
     end,
     graphql: fn()
-      asked = toriyose::outou::http_routes("/graphql", graphql(model, source))
+      asked = toriyose::outou::http_routes(
+        "/graphql",
+        graphql(model, source, power)
+      )
       if listen.nil?
         asked
       else
@@ -628,17 +861,20 @@ def surface_routes(model, source, listen)
       end
     end,
     mcp: fn()
-      server = eigyou::kyuuji::mcp_handler(mcp(model, source))
+      server = fn(req)
+        h = eigyou::kyuuji::mcp_handler(mcp(model, source, power, req[:caller]))
+        h(req)
+      end
       map((m) -> eigyou::kyuuji::route(m, "/mcp", server), %w[GET POST])
     end
   }
 end
 
 @doc """
-desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there.
+desk: the network surfaces that are named, as one handler behind one token: `:rest` and its document `:spec` under `/api/v1`, `:graphql` at `/graphql`, with its subscriptions at `/graphql/live` when there is a `listen` for them, `:mcp` at `/mcp`. A surface that is not named is not there. The actions of `power` are on every one of them, each for the callers it names; without a `power` nothing can be changed.
 """
-def desk(model, source, token, surfaces, listen?)
-  known = surface_routes(model, source, listen)
+def desk(model, source, token, surfaces, listen?, power?)
+  known = surface_routes(model, source, listen, power)
   routes = flat_map(
     filter((s) -> not member?(s, %i[data cli]), surfaces),
     fn(s)
@@ -650,25 +886,36 @@ def desk(model, source, token, surfaces, listen?)
     end
   )
   app = eigyou::kyuuji::router(routes)
-  guarded(token, (req) -> eigyou::kyuuji::dispatch(app, req))
+  callers = if power.nil?
+    []
+  else
+    power[:callers]
+  end
+  guarded(token, (req) -> eigyou::kyuuji::dispatch(app, req), callers)
 end
 
 @doc """
-asked_line: a command line as a question and its arguments: the entity, `list` or `get`, then `--name value` pairs.
+asked_line: a command line as a question and its arguments: the entity, `list` or `get`, then `--name value` pairs. The verb of an action of `power` is read the same way, and comes back as `deed:` in place of `question:`.
 
     asked_line({entities: {run: {key: :id, fields: {id: {type: :text}}}}}, ["run", "get", "--id", "7"])[:given] #=> {"id" => "7"}
 """
-def asked_line(model, words)
-  known = join(map((q) -> replace(q[:name], "_", " "), inquiries(model)), ", ")
+def asked_line(model, words, power?)
+  served = served_by(power)
+  names = map((x) -> x[:name], append(inquiries(model), served))
+  known = join(map((n) -> replace(n, "_", " "), names), ", ")
   if size(words) < 2
     raise(:usage, "ask one of: #{known}")
   end
   name = "#{words[0]}_#{words[1]}"
   q = find_first((x) -> x[:name] == name, inquiries(model))
-  if q.nil?
+  d = find_first((x) -> x[:name] == name, served)
+  if not q.nil?
+    {question: q, given: pairs(drop(2, words), {})}
+  elsif not d.nil?
+    {deed: d, given: pairs(drop(2, words), {})}
+  else
     raise(:usage, "there is no #{words[0]} #{words[1]}; ask one of: #{known}")
   end
-  {question: q, given: pairs(drop(2, words), {})}
 end
 
 def pairs(left, acc)
@@ -968,4 +1215,209 @@ test "what is not a subscription is refused, and without a listener there is non
   with = desk(shop, shelf, token, all_of_them, new)
   assert without(req)[:status] == 404
   assert with(req)[:status] == 400
+end
+
+def ana()
+  {name: "ana", token: "ana-0123456789abcdef0123456789"}
+end
+
+def bo()
+  {name: "bo", token: "bo-0123456789abcdef0123456789"}
+end
+
+def declared()
+  [
+    {
+      name: "approve",
+      entity: :order,
+      args: {"plan_hash" => "the hash of the plan that waits"},
+      callers: ["ana"],
+      says: "Approve one plan."
+    },
+    {name: "pause", entity: :run, callers: ["ana"], says: "Pause a run."}
+  ]
+end
+
+def acting(on, does)
+  desk(
+    shop,
+    shelf,
+    token,
+    all_of_them,
+    nil,
+    power(shop, declared, on, [ana, bo], does)
+  )
+end
+
+def sent_by(h, who, method, path, body)
+  req = eigyou::kyuuji::with_headers(
+    eigyou::kyuuji::request(method, path, ""),
+    [["Authorization", "Bearer #{who}"], %w[Content-Type application/json]]
+  )
+  h(assoc(req, :body, body))
+end
+
+def tool_call(name, given)
+  json_stringify(
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {name:, arguments: given}
+    }
+  )
+end
+
+def approval(id)
+  json_stringify(
+    {
+      query: "mutation($i: String!) { orderApprove(id: $i, planHash: \"h1\") { action id by } }",
+      variables: {i: id}
+    }
+  )
+end
+
+def echoed(deed, known, caller)
+  raise(:refused, json_stringify([deed[:name], known, caller]))
+end
+
+test "a write is asked only through an action the model declares, by a caller it names"
+  h = acting(["order_approve"], echoed)
+  want = json_stringify(
+    ["order_approve", {"id" => "o1", "plan_hash" => "h1"}, "ana"]
+  )
+  path = "/api/v1/orders/o1/approve"
+  said = json_stringify({plan_hash: "h1"})
+  rest = sent_by(h, ana[:token], "POST", path, said)
+  assert rest[:status] == 409
+  assert json_read(rest[:body])["refused"] == want
+  asked = json_read(
+    sent_by(h, ana[:token], "POST", "/graphql", approval("o1"))[:body]
+  )
+  assert asked["errors"][0]["message"] == want
+  tool = tool_call("order_approve", {id: "o1", plan_hash: "h1"})
+  told = json_read(sent_by(h, ana[:token], "POST", "/mcp", tool)[:body])
+  assert told["result"]["content"][0]["text"] == want
+  never = acting(["order_approve"], (_d, _k, _c) -> raise(:refused, "touched"))
+  map(
+    fn(who)
+      assert sent_by(never, who, "POST", path, said)[:status] == 403
+      g = sent_by(never, who, "POST", "/graphql", approval("o1"))[:body]
+      m = sent_by(never, who, "POST", "/mcp", tool)[:body]
+      assert contains?(g, "may not do")
+      assert contains?(m, "no tool named")
+      assert not contains?("#{g}#{m}", "touched")
+    end,
+    [token, bo[:token]]
+  )
+  assert sent_by(never, "wrong", "POST", path, said)[:status] == 401
+end
+
+test "an action that is done answers with a receipt on every surface"
+  h = acting(["order_approve"], (_d, _k, _c) -> nil)
+  want = {"action" => "order_approve", "id" => "o1", "by" => "ana"}
+  said = json_stringify({plan_hash: "h1"})
+  rest = sent_by(h, ana[:token], "POST", "/api/v1/orders/o1/approve", said)
+  assert rest[:status] == 200
+  assert json_read(rest[:body]) == want
+  g = json_read(
+    sent_by(h, ana[:token], "POST", "/graphql", approval("o1"))[:body]
+  )
+  assert g["data"]["orderApprove"] == want
+  tool = tool_call("order_approve", {id: "o1", plan_hash: "h1"})
+  m = json_read(sent_by(h, ana[:token], "POST", "/mcp", tool)[:body])
+  assert json_read(m["result"]["structuredContent"]) == want
+end
+
+test "an action that is not switched on is not on any surface"
+  assert power(shop, declared, [], [], nil).nil?
+  h = acting(["order_approve"], (_d, _k, _c) -> nil)
+  at = (path, body) -> sent_by(h, ana[:token], "POST", path, body)
+  assert member?(at("/api/v1/runs/r1/pause", "")[:status], [404, 405])
+  asked = json_stringify({query: "mutation { runPause(id: \"r1\") { id } }"})
+  assert at("/graphql", asked)[:status] == 400
+  assert contains?(
+    at("/mcp", tool_call("run_pause", {id: "r1"}))[:body],
+    "no tool named"
+  )
+  doc = json_stringify(
+    openapi(
+      shop,
+      "/api/v1",
+      power(shop, declared, ["order_approve"], [ana], nil)
+    )
+  )
+  assert contains?(doc, "order_approve") and not contains?(doc, "run_pause")
+  assert raised(() -> asked_line(shop, %w[run pause --id r1])) == :usage
+  none = desk(shop, shelf, token, all_of_them)
+  assert sent_by(none, token, "POST", "/graphql", approval("o1"))[:status] ==
+    400
+  assert not contains?(json_stringify(openapi(shop, "/api/v1")), "\"post\"")
+end
+
+test "an action over REST takes its body alone, and says how it was refused"
+  path = "/api/v1/orders/o1/approve"
+  h = acting(["order_approve"], (_d, _k, _c) -> nil)
+  map(
+    (b) -> assert sent_by(h, ana[:token], "POST", path, b)[:status] == 400,
+    [
+      "",
+      "[]",
+      "{",
+      json_stringify({plan_hash: "h", id: "o2"}),
+      json_stringify({plan_hash: "h", force: "yes"})
+    ]
+  )
+  req = eigyou::kyuuji::with_headers(
+    eigyou::kyuuji::request("POST", path, "plan_hash=h"),
+    [["Authorization", "Bearer #{ana[:token]}"]]
+  )
+  assert h(assoc(req, :body, json_stringify({plan_hash: "h"})))[:status] == 400
+  code = fn(kind)
+    d = acting(["order_approve"], (_d, _k, _c) -> raise(kind, "the secret"))
+    sent_by(d, ana[:token], "POST", path, json_stringify({plan_hash: "h"}))
+  end
+  assert code(:not_found)[:status] == 404
+  assert code(:net)[:status] == 503
+  assert contains?(code(:net)[:body], "not known")
+  assert not contains?(code(:net)[:body], "secret")
+end
+
+test "a name sent with a request is not believed"
+  seen = guarded(token, (req) -> to_s(req[:caller]), [ana])
+  req = eigyou::kyuuji::with_headers(
+    eigyou::kyuuji::request("GET", "/", ""),
+    [["Authorization", "Bearer #{token}"]]
+  )
+  assert seen(assoc(req, :caller, "ana")) == to_s(nil)
+  assert raised(() -> guarded(ana[:token], nil, [ana])) == :bad_credential
+end
+
+test "the command line and the document know an action that is switched on"
+  p = power(shop, declared, ["order_approve"], [ana], nil)
+  line = asked_line(shop, %w[order approve --id o1 --plan-hash h1], p)
+  assert line[:deed][:name] == "order_approve"
+  assert line[:given] == {"id" => "o1", "plan_hash" => "h1"}
+  post = get(
+    openapi(shop, "/api/v1", p)[:paths]["/api/v1/orders/{id}/approve"],
+    :post
+  )
+  body = post[:requestBody]
+  assert body[:required]
+  shown = body[:content]["application/json"][:schema]
+  assert shown[:required] == ["plan_hash"]
+  assert shown[:additionalProperties] == false
+end
+
+test "subscription_of"
+  assert subscription_of("runs", 1, ["card"]) ==
+    "subscription { runs(limit: 1) { ...card } }"
+end
+
+test "rest_routes"
+  assert rest_routes({entities: {}}, nil, "/api/v1") == []
+end
+
+test "deed_routes"
+  assert deed_routes(nil, "/api/v1") == []
 end
