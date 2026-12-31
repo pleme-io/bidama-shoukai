@@ -124,7 +124,7 @@ def perform(does, deed, given, caller, person?)
   who = if person.nil?
     caller
   else
-    "#{person} through #{caller}"
+    "#{caller}, naming #{person}"
   end
   known = told_with(deed, given)
   begin
@@ -277,10 +277,10 @@ test "a caller who speaks for people acts for a named one, and both are told"
       [e.kind, e.message]
     end
   end
-  assert told("eve@x.io") == [:refused, "eve@x.io through ana"]
+  assert told("eve@x.io") == [:refused, "ana, naming eve@x.io"]
   assert first(told(:nobody)) == :forbidden
   assert perform((_d, _k, _w) -> nil, d, {"id" => "7"}, "ana", "eve@x.io") ==
-    {"action" => "run_pause", "id" => "7", "by" => "eve@x.io through ana"}
+    {"action" => "run_pause", "id" => "7", "by" => "ana, naming eve@x.io"}
   map(
     (t) -> assert person_named(t, %w[@x.io bo@y.io]).nil?,
     ["", "@x.io", "a@b@x.io", "a b@x.io", "eve@y.io", "x.io"]

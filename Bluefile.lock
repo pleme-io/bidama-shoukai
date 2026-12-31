@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:c1df881af1738b79de4c3c9988deb0bd68db0523d95a4a5114f1ab75d52201f2",
+  "bluefile_b3": "b3:b338f6bf110fddacb331144dd8331012b354f9f1655dc4ce3b28f174b620e75f",
   "manifest": {
     "schema": 1,
     "name": "bidama-shoukai",
@@ -36,7 +36,22 @@
       }
     },
     "catalog": "bidamas/CATALOG.md",
-    "coverage": "gen/test-beside.b"
+    "coverage": "gen/test-beside.b",
+    "images": {
+      "pangea-operator-api": {
+        "program": "apps/pangea-operator-api.b",
+        "repository": "ghcr.io/pleme-io/pangea-operator-api",
+        "ports": [
+          8480
+        ],
+        "deviation": {
+          "tools": [
+            "kubectl"
+          ],
+          "reason": "a cluster signs its API with an authority of its own, and only kubectl can be told to trust it"
+        }
+      }
+    }
   },
   "sources": {
     "bidama-eigyou": {

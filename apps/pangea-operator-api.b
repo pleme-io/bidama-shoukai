@@ -17,13 +17,14 @@ use("shoukai", %i[answer asked_line desk power])
 use("shoukai/kubernetes", %i[at doer kubectl kubectl_patch])
 
 @doc """
-settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `may` names, for each action, who may do it, parted by commas; with nobody named the action is off. `declared_labels` are the labels of an object that something else keeps as a file.
+settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `prefix` is the path everything but the probes is under, for a balancer that shares one host and sends the path on unchanged; anything outside it is not here. `may` names, for each action, who may do it, parted by commas; with nobody named the action is off. `declared_labels` are the labels of an object that something else keeps as a file.
 
     settings[:may][:approve] #=> ""
 """
 def settings()
   {
     listen: "127.0.0.1:8480",
+    prefix: "",
     token_file: "",
     callers_file: "",
     kubeconfig: "",
@@ -271,8 +272,28 @@ def door(set, token, callers, read, write, clock)
         eigyou::kyuuji::text(503, "the cluster does not answer")
       end
     else
-      inside(req)
+      below = under(set[:prefix], req[:path])
+      if below.nil?
+        eigyou::kyuuji::not_found(req)
+      else
+        inside(assoc(req, :path, below))
+      end
     end
+  end
+end
+
+@doc """
+under: a path without the prefix it is under, or nil when it is not under it. A prefix ends where a segment ends.
+
+    under("/operator", "/operator/api/v1/templates") #=> "/api/v1/templates"
+    under("/operator", "/operators/mcp") #=> nil
+    under("", "/mcp") #=> "/mcp"
+"""
+def under(prefix, path)
+  if prefix == ""
+    path
+  elsif starts_with?(path, "#{prefix}/")
+    join(drop(length(chars(prefix)), chars(path)), "")
   end
 end
 
@@ -475,6 +496,17 @@ test "a name in may without a token stops the start"
   lost = merge(settings, {may: merge(settings[:may], {retry: "eve"})})
   assert raised(() -> powers(lost, people, cluster, nil, nil)) ==
     :bad_credential
+end
+
+test "behind a prefix only what is under it answers, the probes aside"
+  set = merge(settings, {prefix: "/operator"})
+  status = (path) -> told(set, reading, "GET", path, "", nil)[:status]
+  assert status("/operator/api/v1/templates/ns.waits") == 200
+  map(
+    (p) -> assert status(p) == 404,
+    %w[/api/v1/templates/ns.waits /operator /operatorx/mcp /]
+  )
+  assert status("/readyz") == 200
 end
 
 test "callers are read from one file", {

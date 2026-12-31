@@ -1491,7 +1491,7 @@ test "a caller speaks only for the people it may name, on every surface"
   map(
     fn(way)
       out = sent(agent[:token], "Eve@x.io", way[0], way[1])[:body]
-      assert contains?(out, "eve@x.io through agent")
+      assert contains?(out, "agent, naming eve@x.io")
       alone = sent(agent[:token], nil, way[0], way[1])[:body]
       assert contains?(alone, "acts for a person")
     end,
