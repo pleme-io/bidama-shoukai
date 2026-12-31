@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bluefile_b3": "b3:7b6b0b46c4d764e9093fa5b9cc070c7410abb388391e0a340ade3aff07d2e288",
+  "bluefile_b3": "b3:c1df881af1738b79de4c3c9988deb0bd68db0523d95a4a5114f1ab75d52201f2",
   "manifest": {
     "schema": 1,
     "name": "bidama-shoukai",
@@ -17,7 +17,9 @@
       "bidamas"
     ],
     "runs": {},
-    "tools": [],
+    "tools": [
+      "kubectl"
+    ],
     "checks": {
       "heni-mutations": {
         "file": "gen/heni-gate.b",
@@ -28,7 +30,11 @@
         "stage": "ci"
       }
     },
-    "apps": {},
+    "apps": {
+      "pangea-operator-api": {
+        "file": "apps/pangea-operator-api.b"
+      }
+    },
     "catalog": "bidamas/CATALOG.md",
     "coverage": "gen/test-beside.b"
   },
