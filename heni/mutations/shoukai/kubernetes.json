@@ -38,14 +38,14 @@
   {
     "name": "the oldest comes first",
     "file": "kubernetes.b",
-    "find": "reverse(sort_keyed((r) -> r[\"id\"], kept))",
-    "replace": "sort_keyed((r) -> r[\"id\"], kept)"
+    "find": "reverse(sort_keyed((r) -> r[\"id\"], rows))",
+    "replace": "sort_keyed((r) -> r[\"id\"], rows)"
   },
   {
     "name": "the limit is dropped",
     "file": "kubernetes.b",
-    "find": "take(known[\"limit\"], reverse(sort_keyed((r) -> r[\"id\"], kept)))",
-    "replace": "reverse(sort_keyed((r) -> r[\"id\"], kept))"
+    "find": "take(known[\"limit\"], filter((r) -> kept?(r, known), rows))",
+    "replace": "filter((r) -> kept?(r, known), rows)"
   },
   {
     "name": "a column with no path is left empty",
@@ -148,5 +148,17 @@
     "file": "kubernetes.b",
     "find": "    [nil, parted(\"x.#{id}\")[1]]\n",
     "replace": "    [\"ns\", parted(\"x.#{id}\")[1]]\n"
+  },
+  {
+    "name": "a list is kept for ever",
+    "file": "kubernetes.b",
+    "find": "now - had[:at] < ms",
+    "replace": "now - had[:at] < ms + 9_999"
+  },
+  {
+    "name": "a change leaves the old list",
+    "file": "kubernetes.b",
+    "find": "forget: () -> cell_put(held, {})",
+    "replace": "forget: () -> cell_get(held)"
   }
 ]

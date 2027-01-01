@@ -27,15 +27,17 @@ use(
     inside
     kubectl
     kubectl_patch
+    lately
     mounted
     patching
+    source_by
   ]
 )
 
 use("shoukai/sashizu", [:deeds])
 
 @doc """
-settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `prefix` is the path everything but the probes is under, for a balancer that shares one host and sends the path on unchanged; anything outside it is not here. `contract` is the file the operator generated, and `serves` the kinds of it that are served, parted by commas; empty for all. `may` names, for each action, who may do it: `approve=ana,bo;retry=ana`; an action that is not named is off. `most_asked` is how many questions one GraphQL request may hold; each is a walk through the cluster. `max_request` is the largest request in bytes, and `slowest` the bytes a second under which a caller is left. `cluster` is where a pod finds the API of its cluster. `declared_labels` are the labels of an object that something else keeps as a file.
+settings: every setting and what it is when nobody says otherwise. `callers_file` holds a JSON object from each caller's name to their token, or to `{token, speaks_for}` for one that asks for people: it names each in `X-On-Behalf-Of`, and `speaks_for` lists whom it may name, by address or by domain with its `@`. `prefix` is the path everything but the probes is under, for a balancer that shares one host and sends the path on unchanged; anything outside it is not here. `contract` is the file the operator generated, and `serves` the kinds of it that are served, parted by commas; empty for all. `may` names, for each action, who may do it: `approve=ana,bo;retry=ana`; an action that is not named is off. `most_asked` is how many questions one GraphQL request may hold; each is a walk through the cluster. `list_fresh_ms` is how long a list answers everybody who asks, before the cluster is asked again; an action makes the next one new, and 0 asks each time. `max_request` is the largest request in bytes, and `slowest` the bytes a second under which a caller is left. `cluster` is where a pod finds the API of its cluster. `declared_labels` are the labels of an object that something else keeps as a file.
 
     settings[:may] #=> ""
 """
@@ -55,6 +57,7 @@ def settings()
     most_asked: 3,
     max_request: 262_144,
     slowest: 8192,
+    list_fresh_ms: 2000,
     namespace: "",
     declared_labels: "engenho.pleme.io/declared-by,kustomize.toolkit.fluxcd.io/name,helm.toolkit.fluxcd.io/name",
     may: ""
@@ -179,13 +182,21 @@ end
 door: everything the API answers, as one handler. `/readyz` asks for no token and says only whether the cluster answers.
 """
 def door(set, said, token, callers, read, write, clock)
+  recent = lately(set[:list_fresh_ms], () -> now_ms)
   inside = desk(
     said[:model],
-    shoukai::kubernetes::source(said[:model], said[:shapes], read),
+    source_by(said[:model], said[:shapes], read, recent[:kept]),
     token,
     surfaces,
     nil,
-    powers(set, said, told_now(callers), read, write, clock),
+    powers(
+      set,
+      said,
+      told_now(callers),
+      read,
+      dropping(write, recent[:forget]),
+      clock
+    ),
     callers,
     set[:most_asked]
   )
@@ -209,6 +220,13 @@ def door(set, said, token, callers, read, write, clock)
         end
       end
     end
+  end
+end
+
+def dropping(write, forget)
+  fn(kind, namespace, name, change)
+    forget()
+    write(kind, namespace, name, change)
   end
 end
 

@@ -161,6 +161,13 @@ end
 source: a cluster as a source. `shapes` says, for each entity, the `api` path, the `plural`, the one `namespace` it is kept to (nil for all), and `columns`: the path of every column but the id. `read` takes a path of the API and answers the object there, or nil when there is none.
 """
 def source(model, shapes, read)
+  source_by(model, shapes, read, (_entity, rows) -> rows())
+end
+
+@doc """
+source_by: a source whose lists go through `kept`, which is given the entity and a function that asks the cluster for its rows, newest id first. `lately(ms, clock)[:kept]` answers many callers with one list.
+"""
+def source_by(model, shapes, read, kept)
   fn(q, known)
     shape = get(shapes, q[:entity])
     if shape.nil?
@@ -180,14 +187,39 @@ def source(model, shapes, read)
         end
       end
     else
-      rows = map(
-        (o) -> row_of(shape, names, o),
-        pages(read, list_path(shape), "", [])
+      rows = kept(
+        q[:entity],
+        () -> listed(shape, names, pages(read, list_path(shape), "", []))
       )
-      kept = filter((r) -> kept?(r, known), rows)
-      take(known["limit"], reverse(sort_keyed((r) -> r["id"], kept)))
+      take(known["limit"], filter((r) -> kept?(r, known), rows))
     end
   end
+end
+
+def listed(shape, names, objects)
+  rows = map((o) -> row_of(shape, names, o), objects)
+  reverse(sort_keyed((r) -> r["id"], rows))
+end
+
+@doc """
+lately: lists that are asked for again within `ms` are not made again: `{kept:, forget:}`. `kept` is for `source_by`; `forget` drops them all, for after a change. With 0 each list is made anew. `clock` answers in milliseconds.
+"""
+def lately(ms, clock)
+  held = cell({})
+  {
+    kept: fn(entity, rows)
+      now = clock()
+      had = get(cell_get(held), entity)
+      if had and now - had[:at] < ms
+        had[:rows]
+      else
+        made = rows()
+        cell_put(held, assoc(cell_get(held), entity, {at: clock(), rows: made}))
+        made
+      end
+    end,
+    forget: () -> cell_put(held, {})
+  }
 end
 
 @doc """
@@ -592,6 +624,32 @@ test "a list reads every page, newest id first, and keeps to its filters and lim
   assert ids({"phase" => "Ready"}) == %w[a.three.x a.one]
   assert ids({"before" => "b.two", "limit" => 1}) == ["a.three.x"]
   assert ids({"phase" => "nope"}) == []
+end
+
+test "a list asked for again within its time is not made again, and a change drops it"
+  asked = cell(0)
+  now = cell(0)
+  read = fn(_path)
+    cell_put(asked, cell_get(asked) + 1)
+    {"metadata" => {}, "items" => [object("a", "one", "Ready")]}
+  end
+  asked_twice = fn(ms, at)
+    recent = lately(ms, () -> cell_get(now))
+    ask = source_by(model, shapes(nil), read, recent[:kept])
+    cell_put(asked, 0)
+    cell_put(now, 0)
+    once = () -> ask({entity: :template, verb: :list}, {"limit" => 5})
+    first_rows = once()
+    cell_put(now, at)
+    assert once() == first_rows
+    before = cell_get(asked)
+    recent[:forget]()
+    once()
+    [before, cell_get(asked)]
+  end
+  assert asked_twice(2000, 1999) == [1, 2]
+  assert asked_twice(2000, 2000) == [2, 3]
+  assert asked_twice(0, 0) == [2, 3]
 end
 
 test "a list of many is ordered at once, not one by one"
