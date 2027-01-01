@@ -118,5 +118,11 @@
     "file": "shoukai.b",
     "find": "  limit = most or most_asked\n",
     "replace": "  limit = most_asked\n"
+  },
+  {
+    "name": "what is said with an action has no name in the document",
+    "file": "shoukai.b",
+    "find": "                  pascal_case(d[:name]),\n                  told_schema",
+    "replace": "                  d[:name],\n                  told_schema"
   }
 ]

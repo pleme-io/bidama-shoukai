@@ -244,7 +244,7 @@ def deed_operation(d)
       required: size(d[:args]) > 1,
       content: {
         "application/json" => {
-          schema: told_schema(d, filter((a) -> a != "id", d[:args]))
+          schema: {"$ref" => "#/components/schemas/#{pascal_case(d[:name])}"}
         }
       }
     },
@@ -342,7 +342,17 @@ def openapi(model, prefix, power?)
           if is_empty(served)
             {}
           else
-            {receipt_name => receipt_schema}
+            reduce(
+              fn(acc, d)
+                assoc(
+                  acc,
+                  pascal_case(d[:name]),
+                  told_schema(d, filter((a) -> a != "id", d[:args]))
+                )
+              end,
+              {receipt_name => receipt_schema},
+              served
+            )
           end
         ),
         map_entries(model[:entities])
@@ -1581,13 +1591,13 @@ test "the command line and the document know an action that is switched on"
   line = asked_line(shop, %w[order approve --id o1 --plan-hash h1], p)
   assert line[:deed][:name] == "order_approve"
   assert line[:given] == {"id" => "o1", "plan_hash" => "h1"}
-  post = get(
-    openapi(shop, "/api/v1", p)[:paths]["/api/v1/orders/{id}/approve"],
-    :post
-  )
+  doc = openapi(shop, "/api/v1", p)
+  post = doc[:paths]["/api/v1/orders/{id}/approve"][:post]
   body = post[:requestBody]
   assert body[:required]
-  shown = body[:content]["application/json"][:schema]
+  assert body[:content]["application/json"][:schema] ==
+    {"$ref" => "#/components/schemas/OrderApprove"}
+  shown = doc[:components][:schemas]["OrderApprove"]
   assert shown[:required] == ["plan_hash"]
   assert shown[:additionalProperties] == false
 end
