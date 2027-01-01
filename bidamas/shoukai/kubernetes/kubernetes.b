@@ -4,7 +4,6 @@ shoukai/kubernetes — a source over a cluster's API: each entity of a model is 
     id_of("default", "web.v2") #=> "default.web.v2"
 """
 
-use("junjo", [:sort])
 use("kyohi", [:raised])
 use("retsu", %i[first flat_map is_empty size])
 use("shisutemu", %i[status_of stderr_of stdout_of])
@@ -155,7 +154,7 @@ def outside?(shape, place)
 end
 
 def text_before?(a, b)
-  a != b and first(sort([a, b])) == a
+  compare(a, b) < 0
 end
 
 @doc """
@@ -185,11 +184,8 @@ def source(model, shapes, read)
         (o) -> row_of(shape, names, o),
         pages(read, list_path(shape), "", [])
       )
-      ids = reverse(
-        sort(map((r) -> r["id"], filter((r) -> kept?(r, known), rows)))
-      )
-      by_id = reduce((acc, r) -> assoc(acc, r["id"], r), {}, rows)
-      map((i) -> get(by_id, i), take(known["limit"], ids))
+      kept = filter((r) -> kept?(r, known), rows)
+      take(known["limit"], reverse(sort_keyed((r) -> r["id"], kept)))
     end
   end
 end
@@ -596,6 +592,17 @@ test "a list reads every page, newest id first, and keeps to its filters and lim
   assert ids({"phase" => "Ready"}) == %w[a.three.x a.one]
   assert ids({"before" => "b.two", "limit" => 1}) == ["a.three.x"]
   assert ids({"phase" => "nope"}) == []
+end
+
+test "a list of many is ordered at once, not one by one"
+  many = map((i) -> object("a", "item-#{i}", "Ready"), range(6000))
+  read = (_path) -> {"metadata" => {}, "items" => many}
+  rows = source(
+    model,
+    shapes(nil),
+    read
+  )({entity: :template, verb: :list}, {"limit" => 2})
+  assert map((r) -> r["id"], rows) == %w[a.item-999 a.item-998]
 end
 
 test "one object is asked for by its own path, and one that is not there is no row"

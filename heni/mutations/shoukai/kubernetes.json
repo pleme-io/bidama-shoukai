@@ -38,14 +38,14 @@
   {
     "name": "the oldest comes first",
     "file": "kubernetes.b",
-    "find": "ids = reverse(\n        sort(map((r) -> r[\"id\"], filter((r) -> kept?(r, known), rows)))\n      )",
-    "replace": "ids = sort(\n        map((r) -> r[\"id\"], filter((r) -> kept?(r, known), rows))\n      )"
+    "find": "reverse(sort_keyed((r) -> r[\"id\"], kept))",
+    "replace": "sort_keyed((r) -> r[\"id\"], kept)"
   },
   {
     "name": "the limit is dropped",
     "file": "kubernetes.b",
-    "find": "take(known[\"limit\"], ids)",
-    "replace": "ids"
+    "find": "take(known[\"limit\"], reverse(sort_keyed((r) -> r[\"id\"], kept)))",
+    "replace": "reverse(sort_keyed((r) -> r[\"id\"], kept))"
   },
   {
     "name": "a column with no path is left empty",
