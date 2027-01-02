@@ -64,10 +64,16 @@ def settings()
   }
 end
 
+@doc """
+surfaces: Every way this service can be asked.
+"""
 def surfaces()
   %i[rest spec graphql mcp]
 end
 
+@doc """
+named: The names in a list with commas.
+"""
 def named(text)
   filter((n) -> n != "", map(trim, split(text, ",")))
 end
@@ -93,6 +99,9 @@ def allowed(text)
   )
 end
 
+@doc """
+acted: An action with who may do it.
+"""
 def acted(action, who)
   {
     name: action["name"],
@@ -135,6 +144,9 @@ def spoken(set)
   said_in(set, json_read(read_file(set[:contract])))
 end
 
+@doc """
+said_in: The contract this service serves under these settings.
+"""
 def said_in(set, text)
   kinds = named(set[:serves])
   every = map(
@@ -159,6 +171,9 @@ def said_in(set, text)
   )
 end
 
+@doc """
+caller_of: A caller with the token and whom it speaks for.
+"""
 def caller_of(name, said)
   if string?(said)
     {name:, token: said}
@@ -167,6 +182,9 @@ def caller_of(name, said)
   end
 end
 
+@doc """
+callers_in: The callers a file names.
+"""
 def callers_in(path)
   if path == ""
     []
@@ -223,6 +241,9 @@ def door(set, said, token, callers, read, write, clock)
   end
 end
 
+@doc """
+dropping: A write that first forgets what was kept.
+"""
 def dropping(write, forget)
   fn(kind, namespace, name, change)
     forget()
@@ -245,12 +266,18 @@ def under(prefix, path)
   end
 end
 
+@doc """
+ready: Whether the cluster answers.
+"""
 def ready(read)
   not read("/version").nil?
 rescue _e
   false
 end
 
+@doc """
+login: How kubectl reaches the cluster.
+"""
 def login(set)
   bound = "--request-timeout=#{to_s(set[:cluster_wait_s])}s"
   if set[:kubeconfig] == ""
@@ -260,6 +287,9 @@ def login(set)
   end
 end
 
+@doc """
+line: The answer to one question on the command line.
+"""
 def line(said, read, words)
   a = asked_line(said[:model], words)
   ask = shoukai::kubernetes::source(said[:model], said[:shapes], read)
@@ -305,6 +335,9 @@ def document(said, prefix)
   openapi(said[:model], "#{prefix}/api/v1", all)
 end
 
+@doc """
+main: Serves the API, prints its description, or answers one question.
+"""
 def main()
   set = settei::read("pangea-operator-api", settings)
   said = spoken(set)
@@ -332,6 +365,9 @@ def main()
   end
 end
 
+@doc """
+sample: A small contract for the tests.
+"""
 def sample()
   {
     "name" => "pangea-operator",
@@ -472,10 +508,16 @@ def sample()
   }
 end
 
+@doc """
+spoke: The sample under these settings.
+"""
 def spoke(set)
   said_in(set, sample)
 end
 
+@doc """
+held: An object as the cluster holds it.
+"""
 def held(name, spec, status, meta?)
   {
     "metadata" => merge({"namespace" => "ns", "name" => name}, meta or {}),
@@ -484,6 +526,9 @@ def held(name, spec, status, meta?)
   }
 end
 
+@doc """
+cluster: A cluster that answers from memory.
+"""
 def cluster(path)
   base = "/apis/pangea.pleme.io/v1alpha1"
   one = "#{base}/namespaces/ns/infrastructuretemplates"
@@ -527,10 +572,16 @@ def cluster(path)
   get(known, path)
 end
 
+@doc """
+everyone: Settings under which people may act.
+"""
 def everyone()
   merge(settings, {may: "approve=ana;retry=ana;pause=ana;resume=ana, bo"})
 end
 
+@doc """
+people: The callers of the tests.
+"""
 def people()
   [
     {name: "ana", token: "ana-0123456789abcdef0123456789"},
@@ -538,10 +589,16 @@ def people()
   ]
 end
 
+@doc """
+reading: The token that may only read.
+"""
 def reading()
   "read-0123456789abcdef0123456789"
 end
 
+@doc """
+told: The service's answer to one request.
+"""
 def told(set, who, method, path, body, write)
   h = door(set, spoke(set), reading, people, cluster, write, () -> 17)
   req = eigyou::kyuuji::with_headers(
@@ -551,10 +608,16 @@ def told(set, who, method, path, body, write)
   h(assoc(req, :body, body))
 end
 
+@doc """
+shown: A write that raises with what it was asked to do.
+"""
 def shown(kind, namespace, name, change)
   raise(:refused, json_stringify([kind, namespace, name, change]))
 end
 
+@doc """
+tried: Why an action on an object was refused.
+"""
 def tried(name, action, body)
   out = told(
     everyone,
